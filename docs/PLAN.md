@@ -307,6 +307,18 @@ host-verified only (`tests/console_ui_test.cpp`, `examples/flows/panel-tour.json
 It does not reach the firmware's own menus: there is no framebuffer capture and
 no HID injection from a payload.
 
+The surface is no longer limited to one machine. Every `--serve` process is a
+node with a name, platform and build, and a node can call another node on the
+LAN. `peer_list` probes the links, `peer_ask` runs one bounded turn on the peer
+and returns its answer, and `peer_discover` finds candidates with a UDP
+broadcast. A peer turn uses the receiving node's model, tools, roots and policy;
+`peer_turns: false` keeps a node visible but refuses the turn. The browser's
+Tools panel shows the peer table. `tests/federation_test.cpp` covers the rules
+and `tests/server_test.cpp` covers the endpoints and a full peer turn through
+the stub model. Two live processes on one host were run on 2026-12-12: node A
+listed node B and `peer_ask` returned `answer from node B` (16 tokens, 1 step).
+No console-to-host turn has been made. See `docs/PEERS.md`.
+
 Completion: a ten-minute session with no terminal open — browse a catalogue,
 download something, see progress, cancel one, find the file afterwards — on the
 console, using the browser workspace or a native renderer.
@@ -340,6 +352,8 @@ and the support matrix names the exact firmware and exploit toolchain tested.
 | D11 | Runtime budget derived from the resource probe | Fixed host caps left console cores and memory idle; the probe gives the real envelope | If a measured backend constraint disappears |
 | D12 | Built-in skills are compiled-in first-party text | A fresh console gets RE/local-recon method without staging an unverifiable third-party tree; disk packs still override | If a signed pack format is added |
 | D13 | Plan mode is a registry filter, not a prompt request | A prompt can be ignored by a model or injected content; absent tools cannot be called | Never weaken; add a new tool only with a read-only implementation |
+| D14 | A peer joins by explicit link, never by discovery alone | A discovery answer is unauthenticated; auto-joining would let any LAN device receive a token | If a signed pairing exchange is added |
+| D15 | Cleartext peer origins must be a literal private or loopback address | The bearer token is full access to a node; a public http URL would leak it | If every node serves trusted HTTPS by default |
 
 ## Open questions (answer before the phase that needs them)
 

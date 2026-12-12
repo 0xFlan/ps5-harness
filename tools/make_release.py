@@ -122,7 +122,7 @@ def build_bundle(package: Path, output_root: Path, model=None) -> tuple[Path, Pa
     copy_tree(ROOT / "examples", staging / "examples")
     # Keep internal console evidence and planning notes out of a user-facing
     # bundle. Only the support-facing docs are shipped.
-    for name in ("SECURITY.md", "RECOVERY.md", "HARDWARE-CHECKLIST.md"):
+    for name in ("SECURITY.md", "RECOVERY.md", "HARDWARE-CHECKLIST.md", "PEERS.md"):
         copy_file(ROOT / "docs" / name, staging / "docs" / name)
     copy_file(ROOT / "tools/ps5h-discover.py", staging / "tools/ps5h-discover.py")
 

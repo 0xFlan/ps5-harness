@@ -202,6 +202,25 @@ int child_server(int port, int discovery_port, const std::string& token,
   server.context_chars = 8000;
   // One console surface, as the harness creates for --serve.
   server.ui = std::make_shared<ConsoleUi>();
+  // One LAN session mesh. The peer transport fails immediately, so the probe
+  // path is exercised without touching a real network; /api/peer/ask still runs
+  // a full turn against the model stub above.
+  HttpFn peer_http = [](const HttpRequest&) -> HttpResponse {
+    HttpResponse response;
+    response.error = "connection refused";
+    return response;
+  };
+  PeerNode self;
+  self.name = "test-node";
+  self.platform = "test";
+  self.build = "test";
+  self.model = "stub";
+  server.mesh = std::make_shared<PeerMesh>(peer_http, token, self);
+  std::string link_error;
+  assert(server.mesh->add_link(
+      PeerLink{"offline", "http://127.0.0.1:1", "peer-token-0123456789"},
+      &link_error));
+  server.allow_peer_turns = true;
   return run_server(server, agent, session, options, registry, activity, quiet);
 }
 
@@ -266,6 +285,9 @@ int main() {
   assert(page_body.find("navigator.getGamepads") != std::string::npos);
   assert(page_body.find("pad.touches") != std::string::npos);
   assert(page_body.find("SpeechRecognition") != std::string::npos);
+  assert(page_body.find("Peer sessions") != std::string::npos);
+  assert(page_body.find("/api/peers/probe") != std::string::npos);
+  assert(page_body.find("id=\"show-peers\"") != std::string::npos);
   assert(page_body.find("id=\"panel-home\"") != std::string::npos);
   assert(page_body.find("id=\"panel-model\"") != std::string::npos);
   assert(page_body.find("Model &amp; provider") != std::string::npos);
@@ -300,11 +322,48 @@ int main() {
   assert(discovery_json["title_id"].as_string() == "HARN00001");
   assert(discovery_json["addresses"].is_array());
   assert(discovery_json["urls"].is_array());
+  assert(discovery_json["node"].as_string() == "test-node");
+  assert(discovery_json["platform"].as_string() == "test");
+  assert(discovery_json["peers"].as_number() == 1);
+  assert(discovery_json["peer_turns"].as_bool());
 
   const Json udp_json = Json::parse(udp_discover(discovery_port));
   assert(udp_json["service"].as_string() == "ps5-harness");
   assert(udp_json["http_port"].as_number() == port);
   assert(udp_json["build"].as_string() == "test");
+  assert(udp_json["node"].as_string() == "test-node");
+
+  const std::string node_reply = request(port, "GET", "/api/node", token);
+  assert(node_reply.find("200 OK") != std::string::npos);
+  const Json node_json = Json::parse(body_of(node_reply));
+  assert(node_json["ok"].as_bool());
+  assert(node_json["node"].as_string() == "test-node");
+  assert(node_json["platform"].as_string() == "test");
+  assert(node_json["protocol"].as_number() == 2);
+  assert(node_json["peers"].as_number() == 1);
+  assert(node_json["peer_turns"].as_bool());
+  assert(node_json["urls"].is_array());
+
+  const std::string peers_unauth = request(port, "GET", "/api/peers", "");
+  assert(peers_unauth.find("401 Unauthorized") != std::string::npos);
+  const std::string peers_reply = request(port, "GET", "/api/peers", token);
+  assert(peers_reply.find("200 OK") != std::string::npos);
+  const std::string peers_body = body_of(peers_reply);
+  const Json peers_json = Json::parse(peers_body);
+  assert(peers_json["ok"].as_bool());
+  assert(peers_json["count"].as_number() == 1);
+  assert(peers_json["self"]["name"].as_string() == "test-node");
+  assert(peers_json["peers"][0]["name"].as_string() == "offline");
+  assert(peers_body.find(token) == std::string::npos);
+  assert(peers_body.find("peer-token-0123456789") == std::string::npos);
+
+  const std::string probe_reply =
+      request(port, "POST", "/api/peers/probe", token, "{}");
+  assert(probe_reply.find("200 OK") != std::string::npos);
+  const Json probe_json = Json::parse(body_of(probe_reply));
+  assert(probe_json["peers"][0]["reachable"].as_bool(true) == false);
+  assert(probe_json["peers"][0]["error"].as_string().find("connection refused") !=
+         std::string::npos);
 
   const std::string state = request(port, "GET", "/api/state", token);
   assert(state.find("200 OK") != std::string::npos);
@@ -422,6 +481,17 @@ int main() {
   const Json history_json = Json::parse(body_of(history));
   assert(history_json["messages"].size() == 3);  // system, user, assistant
 
+  // A peer session runs a full turn through the same agent and session as a
+  // browser turn. The reply must name this node and carry the answer.
+  const std::string peer_turn = request(
+      port, "POST", "/api/peer/ask", token, "{\"task\":\"peer round trip\"}");
+  assert(peer_turn.find("200 OK") != std::string::npos);
+  const Json peer_turn_json = Json::parse(body_of(peer_turn));
+  assert(peer_turn_json["ok"].as_bool(false));
+  assert(peer_turn_json["answer"].as_string() == "hello from switched");
+  assert(peer_turn_json["node"].as_string() == "test-node");
+  assert(peer_turn_json["usage"]["total_tokens"].as_number() == 5);
+
   const std::string unauth_shutdown =
       request(port, "POST", "/api/shutdown", "");
   assert(unauth_shutdown.find("401 Unauthorized") != std::string::npos);
@@ -458,7 +528,7 @@ int main() {
   assert(Json::parse(udp_discover(discovery_port))["http_port"].as_number() == port);
   const std::string resumed_history = request(port, "GET", "/api/history", token);
   assert(resumed_history.find("200 OK") != std::string::npos);
-  assert(Json::parse(body_of(resumed_history))["messages"].size() == 3);
+  assert(Json::parse(body_of(resumed_history))["messages"].size() == 5);
 
   // A second wake must not stay pinned behind the first attempt's retry. Keep
   // the network down while the signal arrives, then restore it and require a

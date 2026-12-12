@@ -1,0 +1,11 @@
+{
+  "node_name": "mac",
+  "peer_turns": true,
+  "peers": [
+    {
+      "name": "ps5",
+      "url": "http://192.168.4.100:8787",
+      "token": "<ps5 serve token, 16+ characters>"
+    }
+  ]
+}

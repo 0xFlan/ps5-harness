@@ -102,6 +102,8 @@ struct Shared {
   long long started_at = 0;
 };
 
+void refresh_metadata(Shared* shared);
+
 std::string lower(std::string value) {
   for (char& c : value) {
     if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
@@ -729,6 +731,78 @@ ConsoleScreen console_screen(Shared& shared) {
   return view;
 }
 
+// One agent turn, shared by the browser, the console surface and a peer
+// session. The chat lock is held for the whole turn and released before the
+// caller writes its response, so a long turn never blocks the listener loop.
+// `origin` only changes the log line.
+Json run_turn(Shared* shared, const std::string& message,
+              const std::string& origin, int* status) {
+  auto failure = [status](int code, const std::string& text) {
+    *status = code;
+    Json body = Json::object();
+    body["ok"] = false;
+    body["error"] = text;
+    return body;
+  };
+  if (message.empty() || message.size() > kMaxMessageChars) {
+    return failure(400, "message must be 1..32768 bytes");
+  }
+  std::unique_lock<std::mutex> lock(shared->chat, std::try_to_lock);
+  if (!lock.owns_lock()) return failure(409, "a turn is already running");
+  shared->busy.store(true);
+  struct BusyGuard {
+    std::atomic<bool>* flag;
+    ~BusyGuard() { flag->store(false); }
+  } busy_guard{&shared->busy};
+  shared->log(origin + " (" + std::to_string(message.size()) + " bytes)");
+  std::string answer;
+  std::string turn_error;
+  const bool ok = shared->session->send(*shared->agent, message,
+                                        shared->agent_options, &answer,
+                                        &turn_error);
+  std::string save_error;
+  if (!shared->session->save(shared->options.session_path, &save_error)) {
+    shared->log("session save failed: " + save_error);
+  }
+  refresh_metadata(shared);
+  Json body = Json::object();
+  body["ok"] = ok;
+  body["answer"] = answer;
+  body["error"] = turn_error;
+  Json usage = Json::object();
+  usage["prompt_tokens"] = shared->session->last_stats.prompt_tokens;
+  usage["completion_tokens"] = shared->session->last_stats.completion_tokens;
+  usage["total_tokens"] = shared->session->last_stats.total_tokens;
+  usage["steps"] = shared->session->last_stats.steps;
+  body["usage"] = usage;
+  Json context = Json::object();
+  context["chars"] = static_cast<long long>(shared->session->approximate_chars());
+  context["limit"] = static_cast<long long>(shared->session->context_chars);
+  context["messages"] = static_cast<long long>(shared->session->message_count());
+  context["compactions"] = static_cast<long long>(shared->session->compactions);
+  body["context"] = context;
+  *status = 200;
+  return body;
+}
+
+std::string query_value(const std::string& target, const std::string& key) {
+  const std::size_t query = target.find('?');
+  if (query == std::string::npos) return std::string();
+  std::size_t cursor = query + 1;
+  while (cursor <= target.size()) {
+    const std::size_t end = target.find('&', cursor);
+    const std::string pair = target.substr(
+        cursor, end == std::string::npos ? std::string::npos : end - cursor);
+    const std::size_t equals = pair.find('=');
+    if (equals != std::string::npos && pair.substr(0, equals) == key) {
+      return pair.substr(equals + 1);
+    }
+    if (end == std::string::npos) break;
+    cursor = end + 1;
+  }
+  return std::string();
+}
+
 // Shared by POST /api/model and the console driver's Apply control so the two
 // cannot drift: one chat lock, one set of field rules, one URL policy.
 Json apply_model_request(Shared* shared, const Json& input, int* status) {
@@ -786,6 +860,58 @@ Json apply_model_request(Shared* shared, const Json& input, int* status) {
   return body;
 }
 
+Json local_urls(const Shared& shared) {
+  Json urls = Json::array();
+  const int http = shared.http_port.load();
+  const int https = shared.https_port.load();
+  for (const std::string& address : local_addresses()) {
+    if (http > 0) {
+      urls.push_back("http://" + address + ":" + std::to_string(http) + "/");
+    }
+    if (https > 0) {
+      urls.push_back("https://" + address + ":" + std::to_string(https) + "/");
+    }
+  }
+  return urls;
+}
+
+// Identity a peer session reads with its token. The public discovery document
+// carries the same name and platform but no model, tools or peer list.
+Json node_json(const Shared& shared) {
+  Json out = Json::object();
+  out["ok"] = true;
+  out["service"] = "ps5-harness";
+  out["protocol"] = 2;
+  PeerNode self;
+  if (shared.options.mesh) {
+    self = shared.options.mesh->self();
+  } else {
+    self.name = "harness";
+    self.platform = peer_platform();
+  }
+  out["node"] = self.name;
+  out["platform"] = self.platform;
+  out["build"] = shared.options.build_id;
+  ModelConfig model;
+  {
+    std::lock_guard<std::mutex> lock(shared.model_mutex);
+    model = shared.model;
+  }
+  out["model"] = model.model;
+  out["local_model"] = model.local_model;
+  out["mode"] = shared.options.plan_mode ? "plan" : "full";
+  out["busy"] = shared.busy.load();
+  out["tools"] = static_cast<long long>(shared.tools->tools().size());
+  out["messages"] = static_cast<long long>(shared.message_count.load());
+  out["peers"] = shared.options.mesh
+                      ? static_cast<long long>(shared.options.mesh->link_count())
+                      : 0;
+  out["peer_turns"] = shared.options.allow_peer_turns &&
+                      static_cast<bool>(shared.options.mesh);
+  out["urls"] = local_urls(shared);
+  return out;
+}
+
 Json discovery_json(const Shared& shared) {
   Json out = Json::object();
   out["ok"] = true;
@@ -793,22 +919,24 @@ Json discovery_json(const Shared& shared) {
   out["protocol"] = 1;
   out["build"] = shared.options.build_id;
   out["title_id"] = shared.options.home_tile.title_id;
+  out["node"] = shared.options.mesh ? shared.options.mesh->self().name : "harness";
+  out["platform"] = shared.options.mesh
+                         ? shared.options.mesh->self().platform
+                         : peer_platform();
+  out["peers"] = shared.options.mesh
+                      ? static_cast<long long>(shared.options.mesh->link_count())
+                      : 0;
+  out["peer_turns"] = shared.options.allow_peer_turns &&
+                      static_cast<bool>(shared.options.mesh);
   out["http_port"] = shared.http_port.load();
   out["https_port"] = shared.https_port.load();
   out["started_at"] = shared.started_at;
   Json addresses = Json::array();
-  Json urls = Json::array();
   for (const std::string& address : local_addresses()) {
     addresses.push_back(address);
-    urls.push_back("http://" + address + ":" +
-                   std::to_string(shared.http_port.load()) + "/");
-    if (shared.https_port.load() > 0) {
-      urls.push_back("https://" + address + ":" +
-                     std::to_string(shared.https_port.load()) + "/");
-    }
   }
   out["addresses"] = addresses;
-  out["urls"] = urls;
+  out["urls"] = local_urls(shared);
   return out;
 }
 
@@ -1117,6 +1245,141 @@ void handle_connection(int fd, Shared* shared) {
     return;
   }
 
+  if (path == "/api/node") {
+    if (request.method != "GET") {
+      respond_json(fd, 405, Json::object());
+    } else {
+      respond_json(fd, 200, node_json(*shared));
+    }
+    ::close(fd);
+    return;
+  }
+
+  // The mesh table. Tokens never leave the process: the reply names each peer,
+  // its origin and its last liveness check, and nothing else.
+  if (path == "/api/peers") {
+    if (!shared->options.mesh) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "LAN session mesh unavailable";
+      respond_json(fd, 503, body);
+      ::close(fd);
+      return;
+    }
+    if (request.method == "GET") {
+      respond_json(fd, 200, shared->options.mesh->peers_json());
+    } else if (request.method == "POST") {
+      Json input;
+      try {
+        input = Json::parse(request.body);
+      } catch (const JsonError& failure) {
+        Json body = Json::object();
+        body["ok"] = false;
+        body["error"] = std::string("invalid JSON: ") + failure.what();
+        respond_json(fd, 400, body);
+        ::close(fd);
+        return;
+      }
+      PeerLink link;
+      link.name = input["name"].as_string();
+      link.origin = input["url"].as_string();
+      link.token = input["token"].as_string();
+      std::string add_error;
+      if (!shared->options.mesh->add_link(link, &add_error)) {
+        Json body = Json::object();
+        body["ok"] = false;
+        body["error"] = add_error;
+        respond_json(fd, 400, body);
+      } else {
+        shared->log("peer link added: " + link.name + " @ " + link.origin);
+        respond_json(fd, 200, shared->options.mesh->peers_json());
+      }
+    } else if (request.method == "DELETE") {
+      const std::string name = query_value(request.target, "name");
+      if (name.empty()) {
+        Json body = Json::object();
+        body["ok"] = false;
+        body["error"] = "name query parameter is required";
+        respond_json(fd, 400, body);
+      } else if (!shared->options.mesh->remove_link(name)) {
+        Json body = Json::object();
+        body["ok"] = false;
+        body["error"] = "unknown peer '" + name + "'";
+        respond_json(fd, 404, body);
+      } else {
+        shared->log("peer link removed: " + name);
+        respond_json(fd, 200, shared->options.mesh->peers_json());
+      }
+    } else {
+      respond_json(fd, 405, Json::object());
+    }
+    ::close(fd);
+    return;
+  }
+
+  if (path == "/api/peers/probe") {
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+    } else if (!shared->options.mesh) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "LAN session mesh unavailable";
+      respond_json(fd, 503, body);
+    } else {
+      shared->options.mesh->refresh(shared->log);
+      respond_json(fd, 200, shared->options.mesh->peers_json());
+    }
+    ::close(fd);
+    return;
+  }
+
+  // A peer session runs one bounded turn here. It uses the same agent, policy,
+  // roots and session as a browser turn; the token is the only credential, so a
+  // node with remote turns disabled refuses before doing any work.
+  if (path == "/api/peer/ask") {
+    auto refuse = [fd](int status, const std::string& message) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = message;
+      respond_json(fd, status, body);
+    };
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      ::close(fd);
+      return;
+    }
+    if (!shared->options.mesh) {
+      refuse(503, "LAN session mesh unavailable");
+      ::close(fd);
+      return;
+    }
+    if (!shared->options.allow_peer_turns) {
+      refuse(403, "remote turns are disabled on this node");
+      ::close(fd);
+      return;
+    }
+    Json input;
+    try {
+      input = Json::parse(request.body);
+    } catch (const JsonError& failure) {
+      refuse(400, std::string("invalid JSON: ") + failure.what());
+      ::close(fd);
+      return;
+    }
+    const std::string task = input["task"].as_string();
+    if (task.empty() || task.size() > PeerMesh::kMaxTaskChars) {
+      refuse(400, "task must be 1..16000 bytes");
+      ::close(fd);
+      return;
+    }
+    int status = 200;
+    Json body = shared->options.mesh->local_ask(task, &status);
+    body["node"] = shared->options.mesh->self().name;
+    respond_json(fd, status, body);
+    ::close(fd);
+    return;
+  }
+
   if (path == "/api/health") {
     if (request.method != "GET") {
       respond_json(fd, 405, Json::object());
@@ -1191,15 +1454,6 @@ void handle_connection(int fd, Shared* shared) {
       ::close(fd);
       return;
     }
-    std::unique_lock<std::mutex> lock(shared->chat, std::try_to_lock);
-    if (!lock.owns_lock()) {
-      Json body = Json::object();
-      body["ok"] = false;
-      body["error"] = "a turn is already running";
-      respond_json(fd, 409, body);
-      ::close(fd);
-      return;
-    }
     Json input;
     try {
       input = Json::parse(request.body);
@@ -1211,45 +1465,10 @@ void handle_connection(int fd, Shared* shared) {
       ::close(fd);
       return;
     }
-    const std::string message = input["message"].as_string();
-    if (message.empty() || message.size() > kMaxMessageChars) {
-      Json body = Json::object();
-      body["ok"] = false;
-      body["error"] = "message must be 1..32768 bytes";
-      respond_json(fd, 400, body);
-      ::close(fd);
-      return;
-    }
-    shared->busy.store(true);
-    shared->log("ui user turn (" + std::to_string(message.size()) + " bytes)");
-    std::string answer;
-    std::string turn_error;
-    const bool ok = shared->session->send(*shared->agent, message,
-                                          shared->agent_options, &answer,
-                                          &turn_error);
-    std::string save_error;
-    if (!shared->session->save(shared->options.session_path, &save_error)) {
-      shared->log("session save failed: " + save_error);
-    }
-    refresh_metadata(shared);
-    Json body = Json::object();
-    body["ok"] = ok;
-    body["answer"] = answer;
-    body["error"] = turn_error;
-    Json usage = Json::object();
-    usage["prompt_tokens"] = shared->session->last_stats.prompt_tokens;
-    usage["completion_tokens"] = shared->session->last_stats.completion_tokens;
-    usage["total_tokens"] = shared->session->last_stats.total_tokens;
-    usage["steps"] = shared->session->last_stats.steps;
-    body["usage"] = usage;
-    Json context = Json::object();
-    context["chars"] = static_cast<long long>(shared->session->approximate_chars());
-    context["limit"] = static_cast<long long>(shared->session->context_chars);
-    context["messages"] = static_cast<long long>(shared->session->message_count());
-    context["compactions"] = static_cast<long long>(shared->session->compactions);
-    body["context"] = context;
-    shared->busy.store(false);
-    respond_json(fd, 200, body);
+    int status = 200;
+    const Json body = run_turn(shared, input["message"].as_string(),
+                               "ui user turn", &status);
+    respond_json(fd, status, body);
     ::close(fd);
     return;
   }
@@ -1511,31 +1730,10 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
             return out;
           };
           if (id == "chat:send") {
-            std::unique_lock<std::mutex> lock(raw->chat, std::try_to_lock);
-            if (!lock.owns_lock()) {
-              return error("a turn is already running; the console cannot start a second one");
-            }
             const std::string message = value["message"].as_string();
             if (message.empty()) return error("message is empty");
-            raw->busy.store(true);
-            raw->log("ui console turn (" + std::to_string(message.size()) +
-                     " bytes)");
-            std::string answer;
-            std::string turn_error;
-            const bool ok = raw->session->send(*raw->agent, message,
-                                               raw->agent_options, &answer,
-                                               &turn_error);
-            std::string save_error;
-            if (!raw->session->save(raw->options.session_path, &save_error)) {
-              raw->log("session save failed: " + save_error);
-            }
-            refresh_metadata(raw);
-            raw->busy.store(false);
-            Json out = Json::object();
-            out["ok"] = ok;
-            out["answer"] = answer;
-            out["error"] = turn_error;
-            return out;
+            int status = 200;
+            return run_turn(raw, message, "ui console turn", &status);
           }
           if (id == "session:reset") {
             std::unique_lock<std::mutex> lock(raw->chat, std::try_to_lock);
@@ -1568,6 +1766,18 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
           }
           return error("the console surface does not know how to '" + id + "'");
         });
+  }
+
+  // The mesh calls back into this server for POST /api/peer/ask. Install the
+  // handler before any listener accepts, and probe known peers in the
+  // background so the Peers panel opens with fresh state.
+  if (shared->options.mesh) {
+    Shared* raw = shared.get();
+    shared->options.mesh->set_local_ask(
+        [raw](const std::string& task, int* status) -> Json {
+          return run_turn(raw, task, "peer turn", status);
+        });
+    shared->options.mesh->start_monitor(log);
   }
 
   const std::string ip = local_address();
@@ -1798,6 +2008,10 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
   close_listener(&discovery_fd);
   if (tls_context != nullptr) {
     SSL_CTX_free(tls_context);
+  }
+  if (options.mesh) {
+    options.mesh->stop_monitor();
+    options.mesh->set_local_ask(nullptr);
   }
   return 0;
 }

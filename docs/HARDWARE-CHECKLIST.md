@@ -210,6 +210,22 @@ Run these on the same payload build. They are read-only except where noted.
 - [ ] Text entry is possible without a keyboard (or the LAN surface carried it).
 - [ ] Output renders without clipping on a TV at normal viewing distance.
 
+### LAN session mesh
+
+- [ ] `--tools` lists `peer_list`, `peer_ask` and `peer_discover`;
+      `--plan --tools` has no `peer_ask`.
+- [ ] The console and a host session each name the other in `peers` with the
+      other's URL and token. `peer_list` reports the other as reachable with
+      its platform and build.
+- [ ] `peer_ask` from the console asks the host to list a host directory; the
+      answer arrives with usage and a step count. Record both.
+- [ ] `peer_ask` from the host asks the console to `fs_list /data/homebrew`;
+      record the answer.
+- [ ] A wrong token returns `peer rejected the token`; a second task during a
+      running turn returns a busy error; `--no-peer-turns` returns 403.
+- [ ] `peer_discover` from the console finds the host node and its URL, and the
+      answer contains no token.
+
 ## P7 — Release
 
 - [ ] `SHA256SUMS` verified after download from the release page.
@@ -227,7 +243,7 @@ P2 resources (cpu/mem/limits/mounts/workers/buffered):
 P3 write app/homebrew/usb:
 P4 small/1GB/resume/space/cancel/peak-mem:
 P5 external plugin:  P5 manifest:     P5 isolation:
-P6 session:
+P6 session:          P6 mesh:
 failures (exact error text):
 not tested:
 ```

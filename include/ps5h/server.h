@@ -6,6 +6,7 @@
 #include <string>
 
 #include "ps5h/agent.h"
+#include "ps5h/federation.h"
 #include "ps5h/home_tile.h"
 #include "ps5h/session.h"
 
@@ -50,6 +51,12 @@ struct ServerOptions {
   // The agent's own screen, shared with the screen_* tools. When it is null the
   // server has no console surface to drive.
   std::shared_ptr<ConsoleUi> ui;
+  // LAN session mesh. When it is null the peer endpoints answer 503 and the
+  // session still serves its own browser workspace.
+  std::shared_ptr<PeerMesh> mesh;
+  // Whether another session may start a turn here with POST /api/peer/ask.
+  // Set false to let peers see this node but never act on it.
+  bool allow_peer_turns = true;
 };
 
 // Serves the embedded single-page harness UI and its small JSON API. Blocks

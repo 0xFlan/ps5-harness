@@ -461,6 +461,20 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 .tool:hover{border-color:var(--ps-focus-line);background:var(--ps-focus-fill)}
 .tool-name{font-size:14px;color:var(--ps-ink);font-weight:400;font-family:var(--ps-font)}
 .tool-desc{font-size:12px;color:var(--ps-ink-3);margin-top:4px;font-weight:300}
+.peers{margin-bottom:20px}
+.peer-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:2px}
+.peer-title{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--ps-ink-4)}
+.peer-check{border:1px solid var(--ps-hair);background:transparent;color:var(--ps-ink-3);border-radius:999px;padding:5px 11px;font-size:11px;cursor:pointer}
+.peer-check:hover{border-color:var(--ps-focus-line);color:var(--ps-ink)}
+.peer-row{display:flex;align-items:center;gap:10px;padding:10px 2px;border-bottom:1px solid var(--ps-hair)}
+.peer-dot{width:7px;height:7px;border-radius:50%;background:#8a94a3;flex:none}
+.peer-dot.on{background:#5ad19a}
+.peer-dot.off{background:#b4544d}
+.peer-body{min-width:0;flex:1}
+.peer-name{font-size:13px;color:var(--ps-ink);font-weight:400}
+.peer-meta{font-size:11px;color:var(--ps-ink-3);margin-top:2px;overflow-wrap:anywhere}
+.peer-state{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--ps-ink-4);flex:none}
+.peer-note{font-size:11px;color:var(--ps-ink-3);line-height:1.5;margin-top:10px}
 
 /* ---- Model and provider: PS5 setting rows, not a second theme ---------- */
 .model-pill{max-width:300px}
@@ -669,6 +683,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
       <button class="active"><span class="ico">◈</span>Workspace</button>
       <button id="show-activity"><span class="ico">⌁</span>Activity</button>
       <button id="show-tools"><span class="ico">⌘</span>Tools</button>
+      <button id="show-peers"><span class="ico">⇄</span>Peers</button>
       <button id="show-model"><span class="ico">◉</span>Model</button>
       <button id="show-home"><span class="ico">▣</span>Home screen</button>
     </nav>
@@ -745,6 +760,11 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
     </div>
     <div class="panel" id="panel-tools">
       <h3>Tools</h3>
+      <div class="peers" id="peers">
+        <div class="peer-top"><span class="peer-title">Peer sessions</span><button class="peer-check" id="peer-check" type="button">Check now</button></div>
+        <div id="peer-list"><div class="event">Loading…</div></div>
+        <p class="peer-note" id="peer-note">Other harness sessions on this LAN. Add them in the config file; their tokens stay on this machine.</p>
+      </div>
       <div id="tools"><div class="event">Loading…</div></div>
     </div>
     <div class="panel" id="panel-model">
@@ -1298,6 +1318,62 @@ $('new-session').addEventListener('click', async () => {
   try { await api('/api/reset', { method: 'POST' }); state.history = []; renderHistory([]); toast('New session'); await refreshState(); }
   catch (error) { toast(String(error.message || error)); }
 });
+let peersBusy = false;
+function renderPeers(data) {
+  const list = $('peer-list');
+  if (!list) return;
+  const peers = (data && data.peers) || [];
+  const self = (data && data.self) || {};
+  if (!peers.length) {
+    list.innerHTML = '<div class="event">No peer sessions yet. This node is <b>' +
+      esc(self.name || 'harness') + '</b>.</div>';
+  } else {
+    list.innerHTML = peers.map((peer) => {
+      const state = peer.reachable ? (peer.busy ? 'busy' : 'online') : 'offline';
+      const dot = peer.reachable ? (peer.busy ? '' : ' on') : ' off';
+      const bits = [];
+      if (peer.platform) bits.push(peer.platform);
+      if (peer.model) bits.push(peer.model);
+      if (peer.reachable && peer.build) bits.push(peer.build);
+      if (!peer.reachable && peer.error) bits.push(peer.error);
+      return '<div class="peer-row"><span class="peer-dot' + dot + '"></span>' +
+        '<div class="peer-body"><div class="peer-name">' + esc(peer.name) + '</div>' +
+        '<div class="peer-meta">' + esc(bits.join(' · ')) + '</div></div>' +
+        '<span class="peer-state">' + state + '</span></div>';
+    }).join('');
+  }
+  const note = $('peer-note');
+  if (note) note.textContent = 'This session is ' + (self.name || 'harness') +
+    ' (' + (self.platform || 'unknown') + '). Add peers in the config file; their tokens stay on this machine.';
+}
+async function loadPeers() {
+  if (!state.token || peersBusy) return;
+  try { renderPeers(await api('/api/peers', { timeoutMs: 8000 })); }
+  catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+  }
+}
+async function checkPeers() {
+  if (!state.token || peersBusy) return;
+  peersBusy = true;
+  const button = $('peer-check');
+  if (button) { button.disabled = true; button.textContent = 'Checking…'; }
+  try {
+    renderPeers(await api('/api/peers/probe', { method: 'POST', timeoutMs: 20000 }));
+    toast('Peer check finished');
+  } catch (error) {
+    toast(String(error.message || error));
+  } finally {
+    peersBusy = false;
+    if (button) { button.disabled = false; button.textContent = 'Check now'; }
+  }
+}
+$('peer-check').addEventListener('click', checkPeers);
+$('show-peers').addEventListener('click', () => {
+  selectTab('tools');
+  const section = $('peers');
+  if (section) section.scrollIntoView({ block: 'start' });
+});
 $('show-activity').addEventListener('click', () => selectTab('activity'));
 $('show-tools').addEventListener('click', () => selectTab('tools'));
 $('show-model').addEventListener('click', () => selectTab('model'));
@@ -1319,6 +1395,7 @@ function selectTab(name) {
   }
   if (name === 'model') loadModelSettings();
   if (name === 'home') refreshHomeTile();
+  if (name === 'tools') loadPeers();
   echoPanel(name);
 }
 // The agent's screen and this page are the same surface. A panel a person opens

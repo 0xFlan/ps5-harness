@@ -131,6 +131,12 @@ build/console_ui_test.o: tests/console_ui_test.cpp | build
 build/console_ui_test: $(LIB_OBJ) build/console_ui_test.o
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
 
+build/federation_test.o: tests/federation_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/federation_test: $(LIB_OBJ) build/federation_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
+
 # server_test needs the network-gate test hook in server.cpp. Compile a
 # separate test object so the production listener remains free of test code.
 SERVER_TEST_DEFS := -DPS5H_TEST_HOOKS
@@ -191,7 +197,7 @@ local-kit:
 	$(MAKE) -C platform/ps5 package
 	python3 tools/make_release.py --model "$(LOCAL_MODEL)"
 
-test: build/harness build/harness_e2e build/policy_surface_test build/core_test build/resources_test build/runtime_test build/hardening_test build/agents_test build/skills_test build/recon_test build/mission_test build/session_test build/power_tools_test build/console_ui_test build/server_test build/home_tile_test build/e2e_agent_test build/ps5_package_test
+test: build/harness build/harness_e2e build/policy_surface_test build/core_test build/resources_test build/runtime_test build/hardening_test build/agents_test build/skills_test build/recon_test build/mission_test build/session_test build/power_tools_test build/console_ui_test build/federation_test build/server_test build/home_tile_test build/e2e_agent_test build/ps5_package_test
 	./build/policy_surface_test
 	./build/core_test
 	./build/resources_test
@@ -204,6 +210,7 @@ test: build/harness build/harness_e2e build/policy_surface_test build/core_test 
 	./build/session_test
 	./build/power_tools_test
 	./build/console_ui_test
+	./build/federation_test
 	./build/server_test
 	./build/home_tile_test
 	@$(MAKE) reconnect-test

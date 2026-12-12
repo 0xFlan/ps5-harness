@@ -79,6 +79,7 @@ technical terms on first use.
 - [Run the model on the console (no key)](#run-the-model-on-the-console-no-key)
 - [Choose a model and endpoint](#choose-a-model-and-endpoint)
 - [Start the browser workspace](#start-the-browser-workspace)
+- [Connect sessions on other machines (LAN)](#connect-sessions-on-other-machines-lan)
 - [Run on a PS5](#run-on-a-ps5)
 - [Tools](#tools)
 - [Skills](#skills)
@@ -141,6 +142,8 @@ technical terms on first use.
 | Root | A directory that the path guard allows for reads or writes. |
 | Key source | An environment variable name or a local file path. The harness reads the key from that source. The page does not receive the key value. |
 | Token | A random password that protects the browser API. |
+| Node | One running harness session that other sessions can reach on the LAN. |
+| Peer | Another node on the LAN that this node may call. |
 | Manifest | A JSON file that describes an HTTP API and its operations. |
 | Plugin | Compiled code that adds a tool to the harness process. |
 
@@ -469,6 +472,40 @@ Start both listeners from one payload:
   --session /data/homebrew/ps5h-mission-session.json
 ```
 
+## Connect sessions on other machines (LAN)
+
+A `--serve` session can talk to another `--serve` session on the same network.
+Each session is a node. A node lists its peers, checks whether they answer, and
+hands one task to one peer. That peer runs the task with its own model, tools,
+roots and policy, then returns the answer.
+
+```json
+{
+  "node_name": "livingroom-ps5",
+  "peers": [
+    {"name": "mac", "url": "http://192.168.4.26:8787", "token": "<mac token>"}
+  ]
+}
+```
+
+```bash
+./harness.elf --config /data/ps5h-config.json --serve 8787 --serve-token <ps5 token>
+./build/harness --config mac-mesh.json --serve 8787 --serve-token <mac token>
+
+./build/harness --config mac-mesh.json --call peer_list
+./build/harness --config mac-mesh.json --call peer_ask \
+  --args '{"peer":"ps5","task":"List /data/homebrew and report the file count."}'
+```
+
+In the workspace, open **Tools**. The **Peer sessions** section shows each peer
+and a **Check now** button. `peer_discover` finds harness nodes with a UDP
+broadcast, but a node joins only when you add its URL and token.
+
+The link carries no files and no shell. It starts one bounded agent turn on the
+other machine. Each node needs an entry for the other if you want calls in both
+directions. The peer protocol is the same on PS5, macOS and Linux. A native
+Windows build is not in this tree. See [`docs/PEERS.md`](docs/PEERS.md).
+
 ## Run on a PS5
 
 The shortest console path is the built-in local model. It needs no cloud key.
@@ -522,6 +559,7 @@ The exact list depends on the mode and installed endpoint or plugin tools.
 | Network | `http_get`, `download` | Fetch a URL or stream a file through the URL policy. |
 | Skills | `skill` | List skills, load instructions, or read a bundled resource. |
 | Agents | `delegate`, `swarm` | Send work to another profile or run bounded parallel lanes. |
+| LAN sessions | `peer_list`, `peer_ask`, `peer_discover` | List sessions on other machines, hand one task to a peer, or find nodes with a broadcast. |
 
 `--plan` removes every mutating tool from the registry. A model cannot call a
 tool that is not in the registry. A refusal is an error, not a suggestion to
@@ -880,6 +918,7 @@ The security model is in [`docs/SECURITY.md`](docs/SECURITY.md).
 | Skill use | Verified on host | Figure 1 shows the `tool skill` call for `local-architect` before the swarm starts. |
 | Console tool surface | Verified in prior hardware runs | `env_info`, `fs_tree`, `file_info`, `fs_strings`, skills, edits, delegation, plan mode, and package checks are recorded in `docs/CONSOLE-REPORT.md`. |
 | Console model picker | Verified on console | The console serves the new panel on the single harness listener at port 8792. Legacy listeners on 8789/8790/8791 were retired. The panel switched the live process to DeepSeek and completed a real Venice turn with 3,188 tokens; see Figures 2 and 3. |
+| LAN session mesh | Verified on host | `federation_test` covers origin, name and token rules, probe, 401, a busy peer, a network error, the task cap, the three tools and token redaction. `server_test` covers `/api/node`, `/api/peers`, a probe against a dead peer and a full `/api/peer/ask` turn through the stub model. Two live harness processes on one host were run on 2026-12-12: node A listed node B and got `answer from node B` through `peer_ask` (16 tokens, 1 step). No console-to-Mac turn has been made. |
 | Console driver | Verified on host | `console_ui_test` drives navigation, field entry, a model apply, a composer send and a 15-step flow, and checks that a mismatch stops at its own index. A live `--serve` turn with a stub provider called `screen_press {"button":"r1"}` and `/api/ui` then reported panel `tools`, focus `rail:tools`, driving true. `--ui-flow` runs the same executor with no model. `server_test` reports `model:id` through the page path and checks `/api/ui` moves to that panel without claiming the agent is driving. No console run yet. |
 | Rest-mode resume | Host simulation only | `server_test` covers `SIGCONT`, network gating, and listener rebind. A real rest-mode suspend is not tested on hardware. |
 | Real controller and dictation | Not tested on hardware | Browser input paths are covered by host and reconnect tests. No physical controller or microphone was used. |
@@ -919,6 +958,11 @@ a console performance result. The pass removed the temporary key file.
   builds.
 - A local LAN page is not an internet service. Use a trusted network and a
   fixed, strong token.
+- A peer link is cleartext HTTP by default, and its token gives full access to
+  that node. Use a trusted network, or `https://` peer URLs. Each link works in
+  one direction only.
+- The mesh runs on PS5, macOS and Linux. A native Windows build does not exist
+  yet.
 - The console validation covers one direct model turn and a runtime switch, not
   a full console swarm. Run your own bounded mission before relying on swarm
   performance on the console.
@@ -937,6 +981,8 @@ a console performance result. The pass removed the temporary key file.
   changes, and stale tokens.
 - [`docs/LOCAL-MODEL.md`](docs/LOCAL-MODEL.md) — in-process model design,
   build inputs, console measurements, and limits.
+- [`docs/PEERS.md`](docs/PEERS.md) — sessions on other machines: config, flags,
+  API, tools, security rules and limits.
 - [`docs/RELEASE.md`](docs/RELEASE.md) — release contents and verification.
 - [`platform/ps5/BUILD.md`](platform/ps5/BUILD.md) — payload SDK and LLVM build.
 - [`docs/AUDIT.md`](docs/AUDIT.md) — defects that produced the current rules.

@@ -1,0 +1,16 @@
+{
+  "node_name": "livingroom-ps5",
+  "peer_turns": true,
+  "peers": [
+    {
+      "name": "mac",
+      "url": "http://192.168.4.26:8787",
+      "token": "<mac serve token, 16+ characters>"
+    },
+    {
+      "name": "linux",
+      "url": "http://192.168.4.31:8787",
+      "token": "<linux serve token, 16+ characters>"
+    }
+  ]
+}

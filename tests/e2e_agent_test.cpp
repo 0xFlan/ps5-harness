@@ -992,6 +992,8 @@ void test_plan_mode_read_only() {
   bool saw_tree = false;
   bool saw_recon = false;
   bool saw_swarm = false;
+  bool saw_peer_ask = false;
+  bool saw_peer_list = false;
   for (const Json& tool : first["tools"].items()) {
     const std::string name = tool["function"]["name"].as_string();
     if (name == "fs_write") saw_fs_write = true;
@@ -1001,6 +1003,8 @@ void test_plan_mode_read_only() {
     if (name == "fs_tree") saw_tree = true;
     if (name == "env_info") saw_recon = true;
     if (name == "swarm") saw_swarm = true;
+    if (name == "peer_ask") saw_peer_ask = true;
+    if (name == "peer_list") saw_peer_list = true;
   }
   assert(!saw_fs_write);
   assert(!saw_fs_edit);
@@ -1009,6 +1013,9 @@ void test_plan_mode_read_only() {
   assert(saw_tree);
   assert(saw_recon);
   assert(saw_swarm);
+  assert(saw_peer_list);
+  // peer_ask makes another machine act, so plan mode removes it.
+  assert(!saw_peer_ask);
   assert(stub.request(1).body.find("unknown tool: fs_write") !=
          std::string::npos);
 
@@ -1018,6 +1025,8 @@ void test_plan_mode_read_only() {
   assert(tools.output.find("  fs_tree  (") != std::string::npos);
   assert(tools.output.find("  env_info  (") != std::string::npos);
   assert(tools.output.find("  swarm  (") != std::string::npos);
+  assert(tools.output.find("  peer_list  (") != std::string::npos);
+  assert(tools.output.find("  peer_ask  (") == std::string::npos);
   assert(tools.output.find("  fs_write  (") == std::string::npos);
   assert(tools.output.find("  fs_edit  (") == std::string::npos);
   assert(tools.output.find("  download  (") == std::string::npos);

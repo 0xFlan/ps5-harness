@@ -26,6 +26,7 @@ people write for it, and the model provider it talks to.
 | Compromised or curious model provider | Sees every message and tool result | Redaction; never place secrets in context |
 | LAN attacker | Can reach the console's ports | No listening service by default; auth if `--serve` is added |
 | LAN scanner | Can query the public discovery document and UDP beacon | Discovery returns only service/build/title/ports/addresses; no token, session, tools or paths; UDP can be disabled |
+| LAN peer with a stolen token | Can call every `/api/*` route on that node | Same token gate as a browser; `peer_turns: false` refuses remote turns; one turn at a time; the peer cannot widen roots or policy |
 | The model itself, misused | Chooses tools and arguments | Allowlists, deadlines, canonicalised paths, least privilege |
 
 ## Trust boundary
@@ -140,6 +141,15 @@ test that proves it must ship with the change.
     use the read guard and hard caps. `sysctl` is an allowlisted read probe: no
     shell, no process arguments, no environment or credential namespaces, and
     bounded output.
+17. **A LAN peer is an explicit, authenticated link, never an automatic one.**
+    A peer entry needs a name, an origin and a token. Discovery answers are
+    hints: they never create a link and never start a call. A cleartext peer
+    origin must be `localhost` or a literal private address with an explicit
+    port, so a bearer token cannot go to a public host in cleartext. A peer turn
+    runs through the same agent, canonicalised roots, URL policy, budget and
+    plan mode as a browser turn on the receiving node; `peer_turns: false`
+    refuses it with 403. Tokens never appear in a tool result, `/api/peers`, the
+    page or a log. `peer_ask` is removed from the registry in plan mode.
 
 ## Secret handling
 
