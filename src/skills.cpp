@@ -46,8 +46,11 @@ std::string resolve_directory(const std::string& directory) {
   if (directory.empty()) {
     return std::string();
   }
-  if (directory.front() == '/') {
-    return canonical_path(directory);
+  // Try the path as given first: it may be absolute in a platform form that
+  // does not start with '/', such as C:/... on Windows.
+  const std::string direct = canonical_path(directory);
+  if (!direct.empty()) {
+    return direct;
   }
   char buffer[4096];
   if (getcwd(buffer, sizeof buffer) == nullptr) {
