@@ -66,23 +66,6 @@ std::string canonical_path(const std::string& raw_path) {
     return std::string();
   }
 
-  // Reject traversal before resolving. Windows collapses "sub/.." while it
-  // opens a path, even when "sub" does not exist, so realpath alone would
-  // accept a component that POSIX rejects.
-  for (std::size_t start = 0; start <= path.size();) {
-    const std::size_t slash = path.find('/', start);
-    const std::string part =
-        path.substr(start, slash == std::string::npos ? std::string::npos
-                                                      : slash - start);
-    if (part == "..") {
-      return std::string();
-    }
-    if (slash == std::string::npos) {
-      break;
-    }
-    start = slash + 1;
-  }
-
   char resolved[PATH_MAX];
   if (::realpath(path.c_str(), resolved) != nullptr) {
     return std::string(resolved);

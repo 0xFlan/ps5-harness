@@ -2,8 +2,10 @@
 
 #if defined(_WIN32)
 
+#include <cctype>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -92,18 +94,78 @@ char* ps5h_realpath(const char* path, char* resolved) {
     errno = EINVAL;
     return nullptr;
   }
-  const DWORD attributes = GetFileAttributesA(path);
-  if (attributes == INVALID_FILE_ATTRIBUTES) {
+
+  // Resolve components with POSIX semantics. Windows collapses "sub/.."
+  // while it opens a path, even when "sub" does not exist, which would let a
+  // traversal through canonical_path. Walk the components instead and require
+  // each directory removed by ".." to exist.
+  std::string input(path);
+  for (char& c : input) {
+    if (c == '\\') c = '/';
+  }
+  std::string root;
+  std::size_t pos = 0;
+  if (input.size() >= 3 && std::isalpha(static_cast<unsigned char>(input[0])) &&
+      input[1] == ':' && input[2] == '/') {
+    root = input.substr(0, 3);
+    pos = 3;
+  } else if (input.rfind("//", 0) == 0) {
+    const std::size_t server = input.find('/', 2);
+    if (server == std::string::npos) {
+      errno = ENOENT;
+      return nullptr;
+    }
+    const std::size_t share = input.find('/', server + 1);
+    root = input.substr(0, share == std::string::npos ? input.size() : share);
+    pos = root.size();
+  } else {
     errno = ENOENT;
     return nullptr;
   }
-  char full[PATH_MAX] = {};
-  if (GetFullPathNameA(path, PATH_MAX, full, nullptr) == 0) {
-    errno = EINVAL;
+
+  std::vector<std::string> parts;
+  while (pos < input.size()) {
+    const std::size_t slash = input.find('/', pos);
+    const std::string part =
+        input.substr(pos, slash == std::string::npos ? std::string::npos
+                                                     : slash - pos);
+    pos = slash == std::string::npos ? input.size() : slash + 1;
+    if (part.empty() || part == ".") {
+      continue;
+    }
+    if (part == "..") {
+      if (parts.empty()) {
+        continue;
+      }
+      std::string check = root;
+      for (const auto& component : parts) {
+        if (check.back() != '/') check.push_back('/');
+        check += component;
+      }
+      const DWORD attributes = GetFileAttributesA(check.c_str());
+      if (attributes == INVALID_FILE_ATTRIBUTES ||
+          (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        errno = ENOENT;
+        return nullptr;
+      }
+      parts.pop_back();
+      continue;
+    }
+    parts.push_back(part);
+  }
+
+  std::string full = root;
+  for (const auto& component : parts) {
+    if (full.back() != '/') full.push_back('/');
+    full += component;
+  }
+  if (GetFileAttributesA(full.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    errno = ENOENT;
     return nullptr;
   }
+
   // Prefer the final path: it resolves symlinks and returns the on-disk case.
-  HANDLE handle = CreateFileA(full, 0,
+  HANDLE handle = CreateFileA(full.c_str(), 0,
                               FILE_SHARE_READ | FILE_SHARE_WRITE |
                                   FILE_SHARE_DELETE,
                               nullptr, OPEN_EXISTING,
