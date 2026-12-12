@@ -643,13 +643,38 @@ async function main() {
     writeFileSync(join(evidenceDir, 'report.json'), JSON.stringify(report, null, 2));
     throw error;
   } finally {
-    if (cdp) cdp.close();
-    if (browser) await stopChild(browser);
-    if (chromeProfile) rmSync(chromeProfile, { recursive: true, force: true });
-    if (serverB) await serverB.stop();
-    if (serverA) await serverA.stop();
+    // Every cleanup step is independent: a busy Chrome profile must not skip
+    // stopping the harness children, or Node keeps their pipes open and the
+    // test hangs instead of failing.
+    try {
+      if (cdp) cdp.close();
+    } catch (_) { /* best-effort */ }
+    try {
+      if (browser) await stopChild(browser);
+    } catch (_) { /* best-effort */ }
+    try {
+      if (chromeProfile) {
+        rmSync(chromeProfile, {
+          recursive: true, force: true, maxRetries: 10, retryDelay: 100
+        });
+      }
+    } catch (error) {
+      console.warn('reconnect_browser_test: profile cleanup: ' + error.message);
+    }
+    try {
+      if (serverB) await serverB.stop();
+    } catch (_) { /* best-effort */ }
+    try {
+      if (serverA) await serverA.stop();
+    } catch (_) { /* best-effort */ }
     if (!process.env.PS5H_KEEP_RECONNECT_TEMP) {
-      rmSync(temp, { recursive: true, force: true });
+      try {
+        rmSync(temp, {
+          recursive: true, force: true, maxRetries: 10, retryDelay: 100
+        });
+      } catch (error) {
+        console.warn('reconnect_browser_test: temp cleanup: ' + error.message);
+      }
     } else {
       console.log('reconnect_browser_test: kept temp ' + temp);
     }
