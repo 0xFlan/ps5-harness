@@ -69,7 +69,7 @@ LLAMA_PS5_LIBS := \
 CXXFLAGS += -std=c++20 -O2 -Wall -Wextra -Werror -I../../include \
             -DPS5H_BUILD_ID=\"$(BUILD_ID)\" -DPS5H_TITLE_ID=\"$(TITLE_ID)\"
 NOPIE_FLAGS    := -Wl,--no-pie
-AGENT_CXXFLAGS := $(CXXFLAGS) -DPS5H_PS5_TARGET -I$(PACBREW_INC) -DCURL_STATICLIB
+AGENT_CXXFLAGS := $(CXXFLAGS) -DPS5H_PS5_TARGET -DPS5H_LOCAL_MODEL -I$(PACBREW_INC) -DCURL_STATICLIB
 AGENT_LIBS     := -Wl,--start-group $(LLAMA_PS5_LIBS) -Wl,--end-group \
                   -L$(PACBREW_LIB) -lcurl -lpsl -lssl -lcrypto -lzstd -lz -ldl -pthread
 

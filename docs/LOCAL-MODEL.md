@@ -117,6 +117,11 @@ tools/ui/libllama-ui.a
 vendor/cpp-httplib/libcpp-httplib.a
 ```
 
+A host build without those archives still builds every other feature. The local
+runtime is then left out at compile time, and `--local-model` exits with a
+message that says so. CI and a plain checkout use that path. The console package
+always links the runtime.
+
 ### PS5
 
 The PS5 archives live under `.deps/llama-ps5` and are built from the same pinned

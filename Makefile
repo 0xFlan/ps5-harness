@@ -52,7 +52,24 @@ LLAMA_LIBS := \
 
 LIB_SRC := $(filter-out src/main.cpp src/local_model.cpp,$(wildcard src/*.cpp))
 LIB_OBJ := $(patsubst src/%.cpp,build/%.o,$(LIB_SRC))
+
+# The in-process model is optional on a host build. The console package always
+# links it (platform/ps5/Makefile); a host without the pinned llama.cpp archives
+# still builds every other feature, and --local-model then reports that this
+# build cannot run a model instead of failing at link time.
+LLAMA_READY := $(wildcard $(LLAMA_HOST)/tools/server/libllama-server-impl.a)
+ifeq ($(LLAMA_READY),)
+LOCAL_MODEL_OBJ :=
+LOCAL_MODEL_SRC :=
+LOCAL_MODEL_LIBS :=
+LOCAL_MODEL_DEFS :=
+else
 LOCAL_MODEL_OBJ := build/local_model.o
+LOCAL_MODEL_SRC := src/local_model.cpp
+LOCAL_MODEL_LIBS := $(LLAMA_LIBS)
+LOCAL_MODEL_DEFS := -DPS5H_LOCAL_MODEL
+endif
+CXXFLAGS += $(LOCAL_MODEL_DEFS)
 
 all: build/harness
 
@@ -63,7 +80,7 @@ build/%.o: src/%.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 build/harness: $(LIB_OBJ) $(LOCAL_MODEL_OBJ) build/main.o
-	$(CXX) $(CXXFLAGS) $^ -o $@ $(LLAMA_LIBS) $(PLATFORM_LIBS)
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(LOCAL_MODEL_LIBS) $(PLATFORM_LIBS)
 
 build/core_test.o: tests/core_test.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -161,8 +178,8 @@ build/home_tile_test: $(LIB_OBJ) build/home_tile_test.o
 # exists in builds defining PS5H_TEST_HOOKS. Production targets never set it.
 E2E_DEFS := -DPS5H_TEST_HOOKS
 
-build/harness_e2e: $(LIB_SRC) src/local_model.cpp src/main.cpp | build
-	$(CXX) $(CXXFLAGS) $(E2E_DEFS) $^ -o $@ $(LLAMA_LIBS) $(PLATFORM_LIBS)
+build/harness_e2e: $(LIB_SRC) $(LOCAL_MODEL_SRC) src/main.cpp | build
+	$(CXX) $(CXXFLAGS) $(E2E_DEFS) $^ -o $@ $(LOCAL_MODEL_LIBS) $(PLATFORM_LIBS)
 
 build/e2e_agent_test: tests/e2e_agent_test.cpp $(LIB_SRC) | build
 	$(CXX) $(CXXFLAGS) $(E2E_DEFS) $^ -o $@ $(PLATFORM_LIBS)

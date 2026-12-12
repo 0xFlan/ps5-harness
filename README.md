@@ -159,6 +159,11 @@ Requirements:
 
 Build and test:
 
+A plain checkout builds without the pinned llama.cpp archives. That build has
+every feature except the in-process model, and `--local-model` says so. See
+[Run the model on the console](#run-the-model-on-the-console-no-key) to include
+it.
+
 ```bash
 make                  # build/harness
 make test             # run the host test suite

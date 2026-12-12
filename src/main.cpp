@@ -27,7 +27,9 @@
 #include "ps5h/paths.h"
 #include "ps5h/plugins.h"
 #include "ps5h/recon.h"
+#if defined(PS5H_LOCAL_MODEL)
 #include "ps5h/local_model.h"
+#endif
 #include "ps5h/policy.h"
 #include "ps5h/power_tools.h"
 #include "ps5h/resources.h"
@@ -1539,8 +1541,17 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+#if defined(PS5H_LOCAL_MODEL)
   LocalModelRuntime local_model;
+#endif
   if (config.local_model) {
+#if !defined(PS5H_LOCAL_MODEL)
+    std::fprintf(stderr,
+                 "this build has no local model runtime: the llama.cpp archives "
+                 "were missing at build time. Rebuild where .deps/llama-host "
+                 "exists, or use the console package.\n");
+    return 2;
+#else
     std::string local_error;
     if (!local_model.start(config.local_model_path, config.local_model_port,
                            config.local_model_threads,
@@ -1551,6 +1562,7 @@ int main(int argc, char** argv) {
     }
     log("local model ready: " + config.local_model_path + " on port " +
         std::to_string(config.local_model_port));
+#endif
   }
 
   if (serve) {
@@ -1618,6 +1630,7 @@ int main(int argc, char** argv) {
     server.home_tile = home_tile;
     const int server_result = run_server(server, agent, session, options, registry,
                                         *activity, runtime_log);
+#if defined(PS5H_LOCAL_MODEL)
     if (config.local_model) {
       local_model.stop();
       std::fflush(stdout);
@@ -1626,6 +1639,7 @@ int main(int argc, char** argv) {
       // console path after the runtime has been stopped explicitly.
       std::_Exit(server_result);
     }
+#endif
     return server_result;
   }
 
@@ -1642,11 +1656,13 @@ int main(int argc, char** argv) {
   Agent agent(config, http, registry, env, runtime_log, say, policy, secrets,
               budget);
   const int answer_result = agent.run(prompt, options) ? 0 : 1;
+#if defined(PS5H_LOCAL_MODEL)
   if (config.local_model) {
     local_model.stop();
     std::fflush(stdout);
     std::fflush(stderr);
     std::_Exit(answer_result);
   }
+#endif
   return answer_result;
 }
