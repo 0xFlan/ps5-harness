@@ -9,6 +9,10 @@
 // Windows MoveFileEx needs MOVEFILE_REPLACE_EXISTING to do the same.
 bool ps5h_replace_file(const char* source, const char* destination);
 
+#ifndef O_BINARY
+#define O_BINARY 0
+#endif
+
 #if defined(_WIN32)
 
 #ifndef WIN32_LEAN_AND_MEAN

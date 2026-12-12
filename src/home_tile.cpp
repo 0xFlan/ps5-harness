@@ -1,4 +1,5 @@
 #include "ps5h/home_tile.h"
+#include "ps5h/platform.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -91,7 +92,8 @@ bool make_dir(const std::string& path, std::string* error) {
 
 bool write_bytes(const std::string& path, const std::string& bytes,
                  std::string* error) {
-  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0777);
+  const int fd =
+      ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0777);
   if (fd < 0) {
     if (error != nullptr) {
       *error = "cannot open " + path + " for writing: " + std::strerror(errno);
@@ -128,14 +130,15 @@ bool write_bytes(const std::string& path, const std::string& bytes,
 
 bool copy_file(const std::string& source, const std::string& destination,
                std::string* error) {
-  const int input = ::open(source.c_str(), O_RDONLY);
+  const int input = ::open(source.c_str(), O_RDONLY | O_BINARY);
   if (input < 0) {
     if (error != nullptr) {
       *error = "cannot read " + source + ": " + std::strerror(errno);
     }
     return false;
   }
-  const int output = ::open(destination.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0777);
+  const int output = ::open(destination.c_str(),
+                            O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0777);
   if (output < 0) {
     if (error != nullptr) {
       *error = "cannot create " + destination + ": " + std::strerror(errno);
