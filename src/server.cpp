@@ -1,16 +1,12 @@
 #include "ps5h/server.h"
 
-#include <arpa/inet.h>
-
 #include "ps5h/console_ui.h"
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netinet/in.h>
-#include <poll.h>
+#include "ps5h/net.h"
+
+#if !defined(_WIN32)
 #include <signal.h>
-#include <sys/socket.h>
-#include <sys/types.h>
 #include <unistd.h>
+#endif
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
@@ -47,8 +43,10 @@ constexpr std::size_t kMaxMessageChars = 32u * 1024u;
 // and the existing HTTP parsing/writing code can stay unchanged.
 thread_local SSL* tls_connection = nullptr;
 
-ssize_t receive_bytes(int fd, void* buffer, std::size_t length) {
-  if (tls_connection == nullptr) return ::recv(fd, buffer, length, 0);
+ssize_t receive_bytes(net::Socket fd, void* buffer, std::size_t length) {
+  if (tls_connection == nullptr) {
+    return ::recv(fd, static_cast<char*>(buffer), static_cast<int>(length), 0);
+  }
   const int got = SSL_read(tls_connection, buffer, static_cast<int>(length));
   if (got > 0) return got;
   const int error = SSL_get_error(tls_connection, got);
@@ -182,7 +180,7 @@ bool parse_request(const std::string& raw, Request* request, std::string* error)
   return true;
 }
 
-bool send_all(int fd, const std::string& data) {
+bool send_all(net::Socket fd, const std::string& data) {
   std::size_t sent = 0;
   while (sent < data.size()) {
     if (tls_connection != nullptr) {
@@ -197,9 +195,10 @@ bool send_all(int fd, const std::string& data) {
 #else
     const int flags = 0;
 #endif
-    const ssize_t wrote = ::send(fd, data.data() + sent, data.size() - sent, flags);
+    const ssize_t wrote = ::send(fd, data.data() + sent,
+                                 static_cast<int>(data.size() - sent), flags);
     if (wrote < 0) {
-      if (errno == EINTR) continue;
+      if (net::interrupted(net::last_error())) continue;
       return false;
     }
     if (wrote == 0) return false;
@@ -223,7 +222,7 @@ std::string reason_phrase(int status) {
   }
 }
 
-void respond(int fd, int status, const std::string& type, const std::string& body) {
+void respond(net::Socket fd, int status, const std::string& type, const std::string& body) {
   std::string head = "HTTP/1.1 " + std::to_string(status) + " " + reason_phrase(status) +
                      "\r\nContent-Type: " + type +
                      "\r\nContent-Length: " + std::to_string(body.size()) +
@@ -239,7 +238,7 @@ void respond(int fd, int status, const std::string& type, const std::string& bod
   send_all(fd, head + body);
 }
 
-void respond_json(int fd, int status, const Json& value) {
+void respond_json(net::Socket fd, int status, const Json& value) {
   respond(fd, status, "application/json; charset=utf-8", value.dump());
 }
 
@@ -256,21 +255,7 @@ bool authorized(const Request& request, const std::string& token) {
 }
 
 std::vector<std::string> local_addresses() {
-  std::vector<std::string> addresses;
-  struct ifaddrs* interfaces = nullptr;
-  if (::getifaddrs(&interfaces) != 0) return addresses;
-  for (struct ifaddrs* it = interfaces; it != nullptr; it = it->ifa_next) {
-    if (it->ifa_addr == nullptr || it->ifa_addr->sa_family != AF_INET) continue;
-    const auto* address = reinterpret_cast<const sockaddr_in*>(it->ifa_addr);
-    char text[INET_ADDRSTRLEN] = {};
-    if (::inet_ntop(AF_INET, &address->sin_addr, text, sizeof text) == nullptr) continue;
-    const std::string value(text);
-    if (value == "127.0.0.1") continue;
-    if (std::find(addresses.begin(), addresses.end(), value) == addresses.end()) {
-      addresses.push_back(value);
-    }
-  }
-  ::freeifaddrs(interfaces);
+  std::vector<std::string> addresses = net::local_ipv4_addresses();
   if (addresses.empty()) addresses.push_back("127.0.0.1");
   return addresses;
 }
@@ -299,19 +284,11 @@ std::string network_signature() {
     return "test-offline";
   }
 #endif
-  struct ifaddrs* interfaces = nullptr;
-  if (::getifaddrs(&interfaces) != 0) return std::string();
   std::string signature;
-  for (struct ifaddrs* it = interfaces; it != nullptr; it = it->ifa_next) {
-    if (it->ifa_addr == nullptr || it->ifa_addr->sa_family != AF_INET) continue;
-    if ((it->ifa_flags & IFF_UP) == 0 || (it->ifa_flags & IFF_LOOPBACK) != 0) continue;
-    const auto* address = reinterpret_cast<const sockaddr_in*>(it->ifa_addr);
-    char text[INET_ADDRSTRLEN] = {};
-    if (::inet_ntop(AF_INET, &address->sin_addr, text, sizeof text) == nullptr) continue;
+  for (const std::string& address : net::local_ipv4_addresses()) {
     if (!signature.empty()) signature.push_back(',');
-    signature += text;
+    signature += address;
   }
-  ::freeifaddrs(interfaces);
   return signature;
 }
 
@@ -323,31 +300,21 @@ bool network_ready() {
   }
 #endif
   // Do not treat loopback as a usable LAN merely because it is up on a console
-  // whose Ethernet/Wi-Fi interface is down. On a host with no non-loopback
-  // interface at all, loopback is still enough to reopen for a local test.
-  struct ifaddrs* interfaces = nullptr;
-  if (::getifaddrs(&interfaces) != 0) return false;
-  bool loopback = false;
-  bool non_loopback = false;
-  for (struct ifaddrs* it = interfaces; it != nullptr; it = it->ifa_next) {
-    if (it->ifa_addr == nullptr || it->ifa_addr->sa_family != AF_INET) continue;
-    if ((it->ifa_flags & IFF_LOOPBACK) != 0) {
-      if ((it->ifa_flags & IFF_UP) != 0) loopback = true;
-      continue;
-    }
-    non_loopback = true;
-    if ((it->ifa_flags & IFF_UP) != 0) {
-      ::freeifaddrs(interfaces);
-      return true;
-    }
-  }
-  ::freeifaddrs(interfaces);
-  return !non_loopback && loopback;
+  // whose Ethernet/Wi-Fi interface is down. A host with no non-loopback
+  // address still has loopback, so reopening for a local test remains possible.
+  return net::network_ready();
 }
 
 // SIGCONT is delivered when the console resumes. Keep the handler limited to
 // one async-signal-safe flag assignment; the listener loop consumes it on its
 // next pass. A second resume after a failed rebind sets the flag again.
+#if defined(_WIN32)
+volatile long g_resume_requested = 0;
+
+void install_resume_handler(LogFn log) {
+  log("serve: resume signal unavailable on Windows; using time and network checks");
+}
+#else
 volatile sig_atomic_t g_resume_requested = 0;
 
 extern "C" void on_resume_signal(int) {
@@ -365,6 +332,7 @@ void install_resume_handler(LogFn log) {
     log("serve: SIGCONT handler unavailable; using time and network checks");
   }
 }
+#endif
 
 std::string one_line(const std::string& value, std::size_t limit) {
   std::string out;
@@ -951,12 +919,13 @@ void refresh_metadata(Shared* shared) {
   shared->usage_reported = shared->session->last_stats.usage_reported;
 }
 
-void handle_connection(int fd, Shared* shared) {
+void handle_connection(net::Socket fd, Shared* shared) {
   // A dropped browser must never take the harness down through SIGPIPE. The
   // platform client already sets this where available; keep the server local.
 #ifdef SO_NOSIGPIPE
   int one = 1;
-  ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+  ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE,
+               reinterpret_cast<const char*>(&one), sizeof one);
 #endif
   std::string raw;
   char buffer[8192];
@@ -965,8 +934,8 @@ void handle_connection(int fd, Shared* shared) {
   while (raw.size() < kMaxHeaderBytes + kMaxBodyBytes) {
     const ssize_t got = receive_bytes(fd, buffer, sizeof buffer);
     if (got < 0) {
-      if (errno == EINTR) continue;
-      ::close(fd);
+      if (net::interrupted(net::last_error())) continue;
+      net::close_socket(fd);
       return;
     }
     if (got == 0) break;
@@ -1002,7 +971,7 @@ void handle_connection(int fd, Shared* shared) {
       needed = head + 4 + body_length;
       if (invalid_length) {
         respond(fd, 400, "text/plain; charset=utf-8", "invalid content-length\n");
-        ::close(fd);
+        net::close_socket(fd);
         return;
       }
       if (raw.size() >= needed) {
@@ -1013,7 +982,7 @@ void handle_connection(int fd, Shared* shared) {
   }
   if (!complete) {
     respond(fd, 413, "text/plain; charset=utf-8", "request too large or incomplete\n");
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1021,7 +990,7 @@ void handle_connection(int fd, Shared* shared) {
   std::string error;
   if (!parse_request(raw, &request, &error)) {
     respond(fd, 400, "text/plain; charset=utf-8", error + "\n");
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
   std::string path = request.target;
@@ -1030,12 +999,12 @@ void handle_connection(int fd, Shared* shared) {
 
   if (path == "/" || path == "/index.html") {
     respond(fd, 200, "text/html; charset=utf-8", web_ui_html());
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
   if (path == "/favicon.ico") {
     respond(fd, 204, "image/x-icon", "");
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
   if (path == "/tile-icon.png") {
@@ -1043,7 +1012,7 @@ void handle_connection(int fd, Shared* shared) {
     // folder, and the UI needs it in an <img> tag where bearer headers are not
     // available. It contains no session or token data.
     respond(fd, 200, "image/png", home_tile_icon_png());
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
   if (path == "/.well-known/ps5h") {
@@ -1054,12 +1023,12 @@ void handle_connection(int fd, Shared* shared) {
     } else {
       respond_json(fd, 200, discovery_json(*shared));
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
   if (path.rfind("/api/", 0) != 0) {
     respond(fd, 404, "text/plain; charset=utf-8", "not found\n");
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
   if (!authorized(request, shared->options.token)) {
@@ -1067,7 +1036,7 @@ void handle_connection(int fd, Shared* shared) {
     body["ok"] = false;
     body["error"] = "unauthorized";
     respond_json(fd, 401, body);
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1080,7 +1049,7 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = true;
       respond_json(fd, 200, body);
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1099,7 +1068,7 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = true;
       respond_json(fd, 200, body);
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1109,7 +1078,7 @@ void handle_connection(int fd, Shared* shared) {
   if (path == "/api/ui/panel") {
     if (request.method != "POST") {
       respond_json(fd, 405, Json::object());
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     Json input;
@@ -1120,7 +1089,7 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = false;
       body["error"] = std::string("invalid JSON: ") + failure.what();
       respond_json(fd, 400, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     const std::string panel = input["panel"].as_string();
@@ -1130,7 +1099,7 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = false;
       body["error"] = "panel must be chat, activity, tools, model or home";
       respond_json(fd, 400, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     if (shared->options.ui) {
@@ -1140,7 +1109,7 @@ void handle_connection(int fd, Shared* shared) {
     body["ok"] = true;
     body["panel"] = shared->options.ui ? shared->options.ui->panel() : panel;
     respond_json(fd, 200, body);
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1151,7 +1120,7 @@ void handle_connection(int fd, Shared* shared) {
   if (path == "/api/ui/focus") {
     if (request.method != "POST") {
       respond_json(fd, 405, Json::object());
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     if (!shared->options.ui) {
@@ -1159,7 +1128,7 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = false;
       body["error"] = "console surface unavailable";
       respond_json(fd, 503, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     Json input;
@@ -1170,7 +1139,7 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = false;
       body["error"] = std::string("invalid JSON: ") + failure.what();
       respond_json(fd, 400, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     const std::string focus = input["focus"].as_string();
@@ -1179,13 +1148,13 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = false;
       body["error"] = "focus must be a control id";
       respond_json(fd, 400, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     Json body = shared->options.ui->focus_element(focus);
     shared->options.ui->settle();
     respond_json(fd, body["ok"].as_bool(false) ? 200 : 400, body);
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1195,7 +1164,7 @@ void handle_connection(int fd, Shared* shared) {
     } else {
       respond_json(fd, 200, state_json(*shared));
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1211,12 +1180,12 @@ void handle_connection(int fd, Shared* shared) {
       body["current"] = current;
       body["presets"] = model_presets_json();
       respond_json(fd, 200, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     if (request.method != "POST") {
       respond_json(fd, 405, Json::object());
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     Json input;
@@ -1227,7 +1196,7 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = false;
       body["error"] = std::string("invalid JSON: ") + failure.what();
       respond_json(fd, 400, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     if (!input.is_object()) {
@@ -1235,13 +1204,13 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = false;
       body["error"] = "model settings must be an object";
       respond_json(fd, 400, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     int status = 200;
     const Json body = apply_model_request(shared, input, &status);
     respond_json(fd, status, body);
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1251,7 +1220,7 @@ void handle_connection(int fd, Shared* shared) {
     } else {
       respond_json(fd, 200, node_json(*shared));
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1263,7 +1232,7 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = false;
       body["error"] = "LAN session mesh unavailable";
       respond_json(fd, 503, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     if (request.method == "GET") {
@@ -1277,7 +1246,7 @@ void handle_connection(int fd, Shared* shared) {
         body["ok"] = false;
         body["error"] = std::string("invalid JSON: ") + failure.what();
         respond_json(fd, 400, body);
-        ::close(fd);
+        net::close_socket(fd);
         return;
       }
       PeerLink link;
@@ -1313,7 +1282,7 @@ void handle_connection(int fd, Shared* shared) {
     } else {
       respond_json(fd, 405, Json::object());
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1329,7 +1298,7 @@ void handle_connection(int fd, Shared* shared) {
       shared->options.mesh->refresh(shared->log);
       respond_json(fd, 200, shared->options.mesh->peers_json());
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1345,17 +1314,17 @@ void handle_connection(int fd, Shared* shared) {
     };
     if (request.method != "POST") {
       respond_json(fd, 405, Json::object());
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     if (!shared->options.mesh) {
       refuse(503, "LAN session mesh unavailable");
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     if (!shared->options.allow_peer_turns) {
       refuse(403, "remote turns are disabled on this node");
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     Json input;
@@ -1363,20 +1332,20 @@ void handle_connection(int fd, Shared* shared) {
       input = Json::parse(request.body);
     } catch (const JsonError& failure) {
       refuse(400, std::string("invalid JSON: ") + failure.what());
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     const std::string task = input["task"].as_string();
     if (task.empty() || task.size() > PeerMesh::kMaxTaskChars) {
       refuse(400, "task must be 1..16000 bytes");
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     int status = 200;
     Json body = shared->options.mesh->local_ask(task, &status);
     body["node"] = shared->options.mesh->self().name;
     respond_json(fd, status, body);
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1392,7 +1361,7 @@ void handle_connection(int fd, Shared* shared) {
       if (shared->home_tile) body["home_tile"] = shared->home_tile->state();
       respond_json(fd, 200, body);
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1411,7 +1380,7 @@ void handle_connection(int fd, Shared* shared) {
     } else {
       respond_json(fd, 405, Json::object());
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1425,7 +1394,7 @@ void handle_connection(int fd, Shared* shared) {
       body["context_chars"] = static_cast<long long>(shared->session->context_chars);
       respond_json(fd, 200, body);
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
@@ -1444,14 +1413,14 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = true;
       respond_json(fd, 200, body);
     }
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
   if (path == "/api/chat") {
     if (request.method != "POST") {
       respond_json(fd, 405, Json::object());
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     Json input;
@@ -1462,19 +1431,19 @@ void handle_connection(int fd, Shared* shared) {
       body["ok"] = false;
       body["error"] = std::string("invalid JSON: ") + failure.what();
       respond_json(fd, 400, body);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     int status = 200;
     const Json body = run_turn(shared, input["message"].as_string(),
                                "ui user turn", &status);
     respond_json(fd, status, body);
-    ::close(fd);
+    net::close_socket(fd);
     return;
   }
 
   respond(fd, 404, "text/plain; charset=utf-8", "not found\n");
-  ::close(fd);
+  net::close_socket(fd);
 }
 
 }  // namespace
@@ -1533,27 +1502,26 @@ SSL_CTX* make_tls_context(const ServerOptions& options, LogFn log) {
   return context;
 }
 
-int open_listener(int requested_port, int* actual_port, std::string* error) {
-  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
-  if (listener < 0) {
+net::Socket open_listener(int requested_port, int* actual_port, std::string* error) {
+  const net::Socket listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (!net::valid(listener)) {
     *error = "cannot create socket";
-    return -1;
+    return net::kInvalid;
   }
-  int reuse = 1;
-  ::setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+  net::set_reuseaddr(listener);
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_ANY);
   address.sin_port = htons(static_cast<unsigned short>(requested_port));
   if (::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) {
     *error = "cannot bind port " + std::to_string(requested_port);
-    ::close(listener);
-    return -1;
+    net::close_socket(listener);
+    return net::kInvalid;
   }
   if (::listen(listener, 16) != 0) {
     *error = "cannot listen";
-    ::close(listener);
-    return -1;
+    net::close_socket(listener);
+    return net::kInvalid;
   }
   sockaddr_in actual{};
   socklen_t actual_length = sizeof actual;
@@ -1564,27 +1532,26 @@ int open_listener(int requested_port, int* actual_port, std::string* error) {
   return listener;
 }
 
-int open_discovery_socket(int port, std::string* error) {
-  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-  if (fd < 0) {
+net::Socket open_discovery_socket(int port, std::string* error) {
+  const net::Socket fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  if (!net::valid(fd)) {
     *error = "cannot create discovery socket";
-    return -1;
+    return net::kInvalid;
   }
-  int reuse = 1;
-  ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+  net::set_reuseaddr(fd);
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_ANY);
   address.sin_port = htons(static_cast<unsigned short>(port));
   if (::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) {
     *error = "cannot bind discovery port " + std::to_string(port);
-    ::close(fd);
-    return -1;
+    net::close_socket(fd);
+    return net::kInvalid;
   }
   return fd;
 }
 
-bool serve_discovery_once(int fd, Shared* shared) {
+bool serve_discovery_once(net::Socket fd, Shared* shared) {
   char buffer[128];
   sockaddr_in peer{};
   socklen_t peer_length = sizeof peer;
@@ -1592,24 +1559,28 @@ bool serve_discovery_once(int fd, Shared* shared) {
                                  reinterpret_cast<sockaddr*>(&peer),
                                  &peer_length);
   if (got < 0) {
-    if (errno == EINTR || errno == EAGAIN) return true;
+    const int error = net::last_error();
+    if (net::interrupted(error) || net::would_block(error)) return true;
     shared->log("discovery: receive failed");
     return false;
   }
   const std::string query = trim(std::string(buffer, static_cast<std::size_t>(got)));
   if (query != "PS5H_DISCOVER_V1") return true;
   const std::string answer = discovery_json(*shared).dump();
-  ::sendto(fd, answer.data(), answer.size(), 0,
+  ::sendto(fd, answer.data(), static_cast<int>(answer.size()), 0,
            reinterpret_cast<sockaddr*>(&peer), peer_length);
   return true;
 }
 
-bool accept_http(int listener, Shared* shared) {
+bool accept_http(net::Socket listener, Shared* shared) {
   sockaddr_in peer{};
   socklen_t peer_length = sizeof peer;
-  const int fd = ::accept(listener, reinterpret_cast<sockaddr*>(&peer), &peer_length);
-  if (fd < 0) {
-    if (errno == EINTR || errno == EAGAIN || errno == ECONNABORTED) return true;
+  const net::Socket fd = ::accept(listener, reinterpret_cast<sockaddr*>(&peer), &peer_length);
+  if (!net::valid(fd)) {
+    const int error = net::last_error();
+    if (net::interrupted(error) || net::would_block(error) || net::aborted(error)) {
+      return true;
+    }
     shared->log("serve: accept failed");
     return false;
   }
@@ -1617,19 +1588,22 @@ bool accept_http(int listener, Shared* shared) {
   return true;
 }
 
-bool accept_tls(int listener, SSL_CTX* tls_context, Shared* shared) {
+bool accept_tls(net::Socket listener, SSL_CTX* tls_context, Shared* shared) {
   sockaddr_in peer{};
   socklen_t peer_length = sizeof peer;
-  const int fd = ::accept(listener, reinterpret_cast<sockaddr*>(&peer), &peer_length);
-  if (fd < 0) {
-    if (errno == EINTR || errno == EAGAIN || errno == ECONNABORTED) return true;
+  const net::Socket fd = ::accept(listener, reinterpret_cast<sockaddr*>(&peer), &peer_length);
+  if (!net::valid(fd)) {
+    const int error = net::last_error();
+    if (net::interrupted(error) || net::would_block(error) || net::aborted(error)) {
+      return true;
+    }
     shared->log("serve: accept failed");
     return false;
   }
   SSL* ssl = SSL_new(tls_context);
-  if (ssl == nullptr || SSL_set_fd(ssl, fd) != 1) {
+  if (ssl == nullptr || SSL_set_fd(ssl, static_cast<int>(fd)) != 1) {
     if (ssl != nullptr) SSL_free(ssl);
-    ::close(fd);
+    net::close_socket(fd);
     shared->log("serve: cannot create TLS connection");
     return true;
   }
@@ -1637,7 +1611,7 @@ bool accept_tls(int listener, SSL_CTX* tls_context, Shared* shared) {
     if (SSL_accept(ssl) != 1) {
       shared->log("serve: TLS handshake failed");
       SSL_free(ssl);
-      ::close(fd);
+      net::close_socket(fd);
       return;
     }
     tls_connection = ssl;
@@ -1676,26 +1650,26 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
 
   int port = options.port;
   std::string bind_error;
-  int listener = open_listener(options.port, &port, &bind_error);
-  if (listener < 0) {
+  net::Socket listener = open_listener(options.port, &port, &bind_error);
+  if (!net::valid(listener)) {
     log("serve: " + bind_error);
     return 1;
   }
 
   SSL_CTX* tls_context = nullptr;
   int https_port = 0;
-  int tls_listener = -1;
+  net::Socket tls_listener = net::kInvalid;
   if (options.https || options.https_port > 0) {
     tls_context = make_tls_context(options, log);
     if (tls_context == nullptr) {
-      ::close(listener);
+      net::close_socket(listener);
       return 1;
     }
     tls_listener = open_listener(options.https_port, &https_port, &bind_error);
-    if (tls_listener < 0) {
+    if (!net::valid(tls_listener)) {
       log("serve: HTTPS " + bind_error);
       SSL_CTX_free(tls_context);
-      ::close(listener);
+      net::close_socket(listener);
       return 1;
     }
   }
@@ -1783,25 +1757,25 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
   const std::string ip = local_address();
   log("browser UI listening on 0.0.0.0:" + std::to_string(port) +
       (options.plan_mode ? " (plan/read-only mode)" : " (full toolset)"));
-  if (tls_listener >= 0) {
+  if (net::valid(tls_listener)) {
     log("browser UI TLS listening on 0.0.0.0:" + std::to_string(https_port));
   }
   std::fprintf(stderr,
                "\n  PS5 Harness UI: http://%s:%d/?token=%s\n"
                "  Token is the only credential; keep it off untrusted networks.\n\n",
                ip.c_str(), port, options.token.c_str());
-  if (tls_listener >= 0) {
+  if (net::valid(tls_listener)) {
     std::fprintf(stderr, "  PS5 Harness UI (HTTPS): https://%s:%d/?token=%s\n\n",
                  ip.c_str(), https_port, options.token.c_str());
   }
   std::fflush(stderr);
 
-  int discovery_fd = -1;
+  net::Socket discovery_fd = net::kInvalid;
   const bool discovery_enabled = options.discovery_port > 0;
   if (discovery_enabled) {
     std::string discovery_error;
     discovery_fd = open_discovery_socket(options.discovery_port, &discovery_error);
-    if (discovery_fd < 0) {
+    if (!net::valid(discovery_fd)) {
       log("discovery: " + discovery_error + "; UDP discovery is unavailable");
     } else {
       log("discovery: UDP " + std::to_string(options.discovery_port) +
@@ -1823,14 +1797,14 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
   std::chrono::steady_clock::time_point next_rebind_attempt =
       std::chrono::steady_clock::now();
 
-  auto close_listener = [](int* fd) {
-    if (*fd < 0) return;
+  auto close_listener = [](net::Socket* fd) {
+    if (!net::valid(*fd)) return;
     // shutdown() wakes a thread that might still be waiting on this socket;
     // the listener loop itself is poll-driven, but accepted TLS handshakes can
     // be blocked on their own fds when rest mode begins.
-    ::shutdown(*fd, SHUT_RDWR);
-    ::close(*fd);
-    *fd = -1;
+    net::shutdown_socket(*fd);
+    net::close_socket(*fd);
+    *fd = net::kInvalid;
   };
 
   auto begin_rebind = [&](const std::string& reason, bool immediate) {
@@ -1858,17 +1832,17 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
 
     int new_port = port;
     std::string error;
-    int new_listener = open_listener(port, &new_port, &error);
-    if (new_listener < 0) {
+    net::Socket new_listener = open_listener(port, &new_port, &error);
+    if (!net::valid(new_listener)) {
       shared->log("serve: resume rebind failed: " + error);
       return false;
     }
 
     int new_https_port = https_port;
-    int new_tls_listener = -1;
+    net::Socket new_tls_listener = net::kInvalid;
     if (tls_context != nullptr) {
       new_tls_listener = open_listener(https_port, &new_https_port, &error);
-      if (new_tls_listener < 0) {
+      if (!net::valid(new_tls_listener)) {
         shared->log("serve: HTTPS resume rebind failed: " + error);
         close_listener(&new_listener);
         return false;
@@ -1885,7 +1859,7 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
     if (discovery_enabled) {
       std::string discovery_error;
       discovery_fd = open_discovery_socket(options.discovery_port, &discovery_error);
-      if (discovery_fd < 0) {
+      if (!net::valid(discovery_fd)) {
         shared->log("discovery: " + discovery_error +
                     "; UDP discovery will retry after the next resume");
       }
@@ -1942,8 +1916,8 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
     int http_index = -1;
     int tls_index = -1;
     int discovery_index = -1;
-    auto watch = [&](int fd) {
-      if (fd < 0) return -1;
+    auto watch = [&](net::Socket fd) {
+      if (!net::valid(fd)) return -1;
       descriptors[descriptor_count].fd = fd;
       descriptors[descriptor_count].events = POLLIN;
       return descriptor_count++;
@@ -1960,9 +1934,9 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
           std::max<long long>(25, std::min<long long>(1000, remaining)));
     }
 
-    const int ready = ::poll(descriptors, static_cast<nfds_t>(descriptor_count), timeout_ms);
+    const int ready = net::poll_sockets(descriptors, descriptor_count, timeout_ms);
     if (ready < 0) {
-      if (errno == EINTR) continue;
+      if (net::interrupted(net::last_error())) continue;
       shared->log("serve: poll failed; retrying");
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
       continue;

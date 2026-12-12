@@ -241,9 +241,11 @@ void test_tree_and_containment(const std::string& root) {
   write_bytes(root + "/sub/nested.txt", "nested\n");
   const std::string outside = root + "-outside.txt";
   write_bytes(outside, "outside\n");
+#if !defined(_WIN32)
   assert(::symlink(outside.c_str(), (root + "/outside-link").c_str()) == 0);
   assert(::symlink((root + "/credentials.txt").c_str(),
                    (root + "/secret-link").c_str()) == 0);
+#endif
 
   ToolRegistry registry;
   make_registry(root, &registry);
@@ -264,6 +266,7 @@ void test_tree_and_containment(const std::string& root) {
   assert(secret != nullptr);
   assert((*secret)["type"].as_string() == "denied");
   assert(!secret->contains("size"));
+#if !defined(_WIN32)
   const Json* link = find_entry(listing, tree_root + "/outside-link");
   assert(link != nullptr);
   assert((*link)["type"].as_string() == "link");
@@ -272,6 +275,7 @@ void test_tree_and_containment(const std::string& root) {
   assert(secret_link != nullptr);
   assert((*secret_link)["type"].as_string() == "denied");
   assert(!secret_link->contains("target"));
+#endif
 
   Json outside_args = Json::object();
   outside_args["path"] = "/etc/hosts";

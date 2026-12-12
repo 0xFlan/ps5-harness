@@ -433,6 +433,8 @@ void register_recon_tools(ToolRegistry& registry, const ReconContext& context) {
       out["platform"] = "ps5";
 #elif defined(__APPLE__)
       out["platform"] = "macos";
+#elif defined(_WIN32)
+      out["platform"] = "windows";
 #elif defined(__linux__)
       out["platform"] = "linux";
 #else

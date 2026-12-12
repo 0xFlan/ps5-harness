@@ -114,8 +114,10 @@ void test_containment() {
              "---\ndescription: d\n---\n\nbody\n");
   const std::string outside = root + "-outside.txt";
   write_text(outside, "OUTSIDE\n");
+#if !defined(_WIN32)
   assert(::symlink(outside.c_str(),
                    (root + "/console-notes/leak.txt").c_str()) == 0);
+#endif
   write_text(root + "/console-notes/credentials.txt", "SECRET\n");
 
   std::string content;
@@ -125,10 +127,12 @@ void test_containment() {
                               &error));
   assert(error.find("outside the skill directory") != std::string::npos);
 
+#if !defined(_WIN32)
   error.clear();
   assert(!read_skill_resource(root, "console-notes", "leak.txt", 4096,
                               &content, &error));
   assert(error.find("outside the skill directory") != std::string::npos);
+#endif
 
   error.clear();
   assert(!read_skill_resource(root, "console-notes", "credentials.txt", 4096,
@@ -141,10 +145,12 @@ void test_containment() {
   assert(error.find("relative") != std::string::npos);
 
   // A symlinked skill directory that points outside is refused as well.
+#if !defined(_WIN32)
   assert(::symlink(outside.c_str(), (root + "/escape").c_str()) == 0);
   error.clear();
   const SkillLoad missing = load_skill(root, "escape", 4096);
   assert(!missing.ok);
+#endif
 }
 
 void test_tool() {

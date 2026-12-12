@@ -34,3 +34,39 @@ jobs:
 
       - name: Plugin ABI smoke test
         run: ./build/harness --tools --plugins examples/plugins/hello
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MinGW-w64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            make
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-curl
+            mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-python
+
+      - name: Toolchain
+        run: |
+          g++ --version | head -1
+          pkg-config --modversion openssl
+          python3 --version
+
+      - name: Build with warnings as errors
+        run: make -j4
+
+      - name: Test
+        run: make test
+
+      - name: Two-node loopback peer test
+        run: python3 tools/peer_smoke.py --harness build/harness_e2e.exe --expect-platform windows

@@ -31,10 +31,10 @@ command-line run can call peers with `peer_ask`, but nothing can call it back.
 | PlayStation 5 (payload) | Supported. Same code and build as the console release. |
 | macOS | Supported. Built and tested on this host. |
 | Linux (x86_64 or ARM) | Supported. Built and tested on the CI runner. |
-| Windows | Not built in this tree. The peer protocol is plain HTTP and JSON, so a Windows session can join when the harness is built there. Do not expect it today. |
+| Windows 10/11 (x64) | Supported. Built with MinGW-w64; the `windows-latest` CI job is set up to build and test it, including a two-node loopback turn. |
 
-A "PC" that runs Linux is supported now. A native Windows build is a separate
-port, because the harness uses POSIX sockets, `dirent`, `unistd` and pthreads.
+The Windows build is native: it uses Winsock and `WSAPoll`, not Cygwin or a
+POSIX emulation layer. Build it from the MSYS2 MINGW64 shell with `make`.
 
 ## Set up three machines
 
@@ -78,6 +78,20 @@ may call in its config.
 }
 ```
 
+**Windows** (`C:\ps5h\windows-mesh.json`):
+
+```json
+{
+  "node_name": "windows-pc",
+  "peer_turns": true,
+  "allowed_roots": ["C:/Users/you/ps5h"],
+  "read_roots": ["C:/Users/you/ps5h"],
+  "peers": [
+    {"name": "ps5", "url": "http://192.168.4.100:8787", "token": "<ps5 token>"}
+  ]
+}
+```
+
 Start each node with its own token. The token must have at least 16 characters.
 
 ```bash
@@ -92,7 +106,14 @@ Start each node with its own token. The token must have at least 16 characters.
 # Linux
 ./build/harness --config linux-mesh.json --serve 8787 \
   --serve-token <linux token> --session ~/ps5h-session.json
+
+# Windows (PowerShell)
+.\build\harness.exe --config C:\ps5h\windows-mesh.json --serve 8787 `
+  --serve-token <windows token> --session C:\ps5h\session.json
 ```
+
+On Windows, allow inbound TCP 8787 on the private network. The node reports
+`"platform": "windows"` in `/api/node` and in `peer_list`.
 
 Use a different port on a machine that already runs a harness. The URL in a peer
 entry must match the port that node serves.
@@ -234,7 +255,11 @@ and `peer_discover` stay, because they only read.
 - The peer monitor probes every 10 seconds while `--serve` runs. Dead peers do
   not block the listener: probes run on their own threads with a 4 second
   timeout.
-- A native Windows build does not exist yet.
+- On Windows, discovery sends the limited broadcast on the default interface.
+  The per-interface subnet broadcast is POSIX-only. Explicit peer links work on
+  every platform.
+- Rest-mode resume (`SIGCONT` and listener rebind) is a PS5 path. Windows uses
+  the wall-clock and network checks, and has no rest-mode freeze.
 
 ## Verification
 
@@ -246,6 +271,7 @@ and `peer_discover` stay, because they only read.
 | `/api/node`, `/api/peers`, `/api/peers/probe` | `server_test` |
 | Full peer turn through `/api/peer/ask` | `server_test` (stub model) |
 | Two live harness processes on one host | Verified 2026-12-12: node A listed node B across loopback and got `answer from node B` through `peer_ask` (16 tokens, 1 step). Transcript below. |
+| Windows two-node loopback | The `windows-latest` CI job runs `tools/peer_smoke.py`: node A lists node B, `peer_ask` returns `answer from node B`, and node B reports `platform: windows`. First result pending. |
 | PS5 to Mac with real hardware | Not yet run. Record it in `docs/CONSOLE-REPORT.md` before you claim it. |
 
 Live two-process check on one host (2026-12-12, `build dev`):

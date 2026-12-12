@@ -2,7 +2,9 @@
 #include "ps5h/policy.h"
 #include "ps5h/sha256.h"
 
+#if !defined(_WIN32)
 #include <arpa/inet.h>
+#endif
 #include <sys/stat.h>
 
 #include <cstdio>

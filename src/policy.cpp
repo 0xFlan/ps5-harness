@@ -1,9 +1,11 @@
 #include "ps5h/policy.h"
 
+#if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 
 #include <cstdint>
 #include <cstdlib>

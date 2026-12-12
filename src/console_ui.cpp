@@ -320,7 +320,7 @@ Json ConsoleUi::all_elements() const {
   const ConsoleScreen view = view_snapshot();
   std::lock_guard<std::mutex> lock(mutex_);
   Json out = Json::array();
-  for (const std::string& panel : {"chat", "activity", "tools", "model", "home"}) {
+  for (const std::string panel : {"chat", "activity", "tools", "model", "home"}) {
     ConsoleUiState probe = st_;
     probe.panel = panel;
     for (const ConsoleElement& element : layout(view, probe)) {
@@ -666,7 +666,7 @@ Json ConsoleUi::focus_element(const std::string& id) {
   const std::string wanted = ascii_of(id, 96);
   bool found = false;
   std::string panel_of = st_.panel;
-  for (const std::string& panel : {"chat", "activity", "tools", "model", "home"}) {
+  for (const std::string panel : {"chat", "activity", "tools", "model", "home"}) {
     ConsoleUiState probe = st_;
     probe.panel = panel;
     for (const ConsoleElement& element : layout(view, probe)) {

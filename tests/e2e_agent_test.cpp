@@ -10,12 +10,16 @@
 // it, and the last test proves that binary rejects both the cleartext endpoint
 // and the hidden flag.
 
+#if !defined(_WIN32)
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
+
+#include "ps5h/net.h"
 
 #include <atomic>
 #include <cassert>
@@ -58,6 +62,18 @@ void write_text(const std::string& path, const std::string& text) {
 }
 
 std::string quote(const std::string& value) {
+#if defined(_WIN32)
+  std::string out = "\"";
+  for (char c : value) {
+    if (c == '"') {
+      out += "\\\"";
+    } else {
+      out += c;
+    }
+  }
+  out += "\"";
+  return out;
+#else
   std::string out = "'";
   for (char c : value) {
     if (c == '\'') {
@@ -68,6 +84,23 @@ std::string quote(const std::string& value) {
   }
   out += "'";
   return out;
+#endif
+}
+
+std::string harness_bin() {
+#if defined(_WIN32)
+  return "build\\harness_e2e.exe";
+#else
+  return "./build/harness_e2e";
+#endif
+}
+
+std::string production_bin() {
+#if defined(_WIN32)
+  return "build\\harness.exe";
+#else
+  return "./build/harness";
+#endif
 }
 
 struct CommandResult {
@@ -87,7 +120,11 @@ CommandResult run_command(const std::string& command) {
     result.output.append(buffer, read);
   }
   const int status = ::pclose(pipe);
+#if defined(_WIN32)
+  result.exit_code = status;
+#else
   result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
   return result;
 }
 
@@ -109,9 +146,8 @@ class StubProvider {
  public:
   explicit StubProvider(std::vector<Reply> replies) : replies_(std::move(replies)) {
     listener_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    assert(listener_ >= 0);
-    int yes = 1;
-    ::setsockopt(listener_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+    assert(net::valid(listener_));
+    net::set_reuseaddr(listener_);
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -127,7 +163,7 @@ class StubProvider {
   ~StubProvider() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
-    ::close(listener_);
+    net::close_socket(listener_);
   }
 
   std::string base_url() const { return "http://127.0.0.1:" + std::to_string(port_); }
@@ -157,11 +193,11 @@ class StubProvider {
   }
 
  private:
-  bool read_request(int client, Recorded* out) {
+  bool read_request(net::Socket client, Recorded* out) {
     std::string raw;
     char buffer[4096];
     while (raw.find("\r\n\r\n") == std::string::npos) {
-      const ssize_t received = ::recv(client, buffer, sizeof buffer, 0);
+      const ssize_t received = ::recv(client, buffer, static_cast<int>(sizeof buffer), 0);
       if (received <= 0) return false;
       raw.append(buffer, static_cast<std::size_t>(received));
       if (raw.size() > (1u << 20)) return false;
@@ -202,7 +238,7 @@ class StubProvider {
     }
 
     while (raw.size() < header_end + content_length) {
-      const ssize_t received = ::recv(client, buffer, sizeof buffer, 0);
+      const ssize_t received = ::recv(client, buffer, static_cast<int>(sizeof buffer), 0);
       if (received <= 0) break;
       raw.append(buffer, static_cast<std::size_t>(received));
     }
@@ -212,17 +248,19 @@ class StubProvider {
 
   void serve() {
     while (!stop_) {
-      pollfd probe{listener_, POLLIN, 0};
-      if (::poll(&probe, 1, 50) <= 0) {
+      pollfd probe{};
+      probe.fd = listener_;
+      probe.events = POLLIN;
+      if (net::poll_sockets(&probe, 1, 50) <= 0) {
         continue;
       }
-      const int client = ::accept(listener_, nullptr, nullptr);
-      if (client < 0) {
+      const net::Socket client = ::accept(listener_, nullptr, nullptr);
+      if (!net::valid(client)) {
         continue;
       }
       Recorded recorded;
       if (!read_request(client, &recorded)) {
-        ::close(client);
+        net::close_socket(client);
         continue;
       }
 
@@ -241,11 +279,11 @@ class StubProvider {
           "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
           std::to_string(reply.body.size() + (reply.truncate ? 512 : 0)) +
           "\r\nConnection: close\r\n\r\n";
-      ::send(client, head.data(), head.size(), 0);
+      ::send(client, head.data(), static_cast<int>(head.size()), 0);
       if (!reply.body.empty()) {
-        ::send(client, reply.body.data(), reply.body.size(), 0);
+        ::send(client, reply.body.data(), static_cast<int>(reply.body.size()), 0);
       }
-      ::close(client);
+      net::close_socket(client);
     }
   }
 
@@ -254,7 +292,7 @@ class StubProvider {
   std::vector<Reply> replies_;
   std::size_t cursor_ = 0;
   bool stop_ = false;
-  int listener_ = -1;
+  net::Socket listener_ = net::kInvalid;
   int port_ = 0;
   std::thread thread_;
 };
@@ -423,7 +461,7 @@ void test_cli_round_trip() {
   StubProvider stub({Reply{tool_call_reply("call_abc", "fs_read", arguments)},
                      Reply{final_reply("round trip complete")}});
 
-  const std::string command = "./build/harness_e2e --config " + quote(config_path) +
+  const std::string command = harness_bin() + " --config " + quote(config_path) +
                               " --base-url " + quote(stub.base_url()) +
                               " --test-allow-loopback-cleartext " + quote("read the notes");
   const CommandResult result = run_command(command);
@@ -491,7 +529,7 @@ void test_local_agent_profile() {
 
   StubProvider stub({Reply{final_reply("local agent done")}});
   const std::string command =
-      "./build/harness_e2e --config " + quote(config_path) + " --agents " +
+      harness_bin() + " --config " + quote(config_path) + " --agents " +
       quote(agents) + " --agent archivist --base-url " +
       quote(stub.base_url()) + " --test-allow-loopback-cleartext " +
       quote("hello");
@@ -509,7 +547,7 @@ void test_local_agent_profile() {
   assert(first.body.find("\"temperature\":0.4") != std::string::npos);
 
   const CommandResult info =
-      run_command("./build/harness_e2e --agents " + quote(agents) +
+      run_command(harness_bin() + " --agents " + quote(agents) +
                   " --agent archivist --agent-info");
   assert(info.exit_code == 0);
   assert(info.output.find("LOCAL PROFILE PROMPT") != std::string::npos);
@@ -517,13 +555,13 @@ void test_local_agent_profile() {
   assert(info.output.find("max_steps=3") != std::string::npos);
 
   const CommandResult list = run_command(
-      "./build/harness_e2e --agents " + quote(agents) + " --list-agents");
+      harness_bin() + " --agents " + quote(agents) + " --list-agents");
   assert(list.exit_code == 0);
   assert(list.output.find("archivist") != std::string::npos);
   assert(list.output.find("Local test agent") != std::string::npos);
 
   const CommandResult missing =
-      run_command("./build/harness_e2e --agents " + quote(agents) +
+      run_command(harness_bin() + " --agents " + quote(agents) +
                   " --agent nope --agent-info");
   assert(missing.exit_code != 0);
   assert(missing.output.find("cannot load agent") != std::string::npos);
@@ -558,7 +596,7 @@ void test_api_key_file() {
 
   StubProvider stub({Reply{final_reply("key file works")}});
   const std::string command =
-      "./build/harness_e2e --config " + quote(config_path) +
+      harness_bin() + " --config " + quote(config_path) +
       " --base-url " + quote(stub.base_url()) +
       " --test-allow-loopback-cleartext " + quote("say hello");
   const CommandResult result = run_command(command);
@@ -644,7 +682,7 @@ void test_skill_and_edit_tools() {
   const std::string target = directory + "/notes.txt";
   write_text(target, "alpha old omega\n");
   const std::string config_path = write_delegation_config(directory, 4, 500, 0);
-  const std::string base = "./build/harness_e2e --config " +
+  const std::string base = harness_bin() + " --config " +
                            quote(config_path) + " --skills " + quote(skills);
   auto call = [&](const std::string& tool, const Json& arguments) {
     return run_command(base + " --call " + tool + " --args " +
@@ -752,7 +790,7 @@ void test_delegation_round_trip() {
                      Reply{final_reply("parent result")}});
 
   const std::string command =
-      "./build/harness_e2e --config " + quote(config_path) + " --agents " +
+      harness_bin() + " --config " + quote(config_path) + " --agents " +
       quote(agents) + " --model forced-model --max-steps 4 --max-depth 2 "
       "--base-url " + quote(stub.base_url()) +
       " --test-allow-loopback-cleartext " + quote("parent task");
@@ -827,7 +865,7 @@ void test_delegation_depth_limit() {
                      Reply{final_reply("parent depth done")}});
 
   const std::string command =
-      "./build/harness_e2e --config " + quote(config_path) + " --agents " +
+      harness_bin() + " --config " + quote(config_path) + " --agents " +
       quote(agents) + " --max-depth 1 --base-url " + quote(stub.base_url()) +
       " --test-allow-loopback-cleartext " + quote("parent depth task");
   const CommandResult result = run_command(command);
@@ -870,7 +908,7 @@ void test_delegation_budget_accounting() {
   arguments["profile"] = "helper";
   arguments["task"] = "work";
   const CommandResult result = run_command(
-      "./build/harness_e2e --config " + quote(config_path) + " --agents " +
+      harness_bin() + " --config " + quote(config_path) + " --agents " +
       quote(agents) + " --max-depth 1 --base-url " + quote(stub.base_url()) +
       " --test-allow-loopback-cleartext --call delegate --args " +
       quote(arguments.dump()));
@@ -908,7 +946,7 @@ void test_delegation_refusals() {
   write_profile(agents, "greedy",
                 R"({"system_prompt":"x","max_steps":12})");
   const std::string config_path = write_delegation_config(directory, 2, 500, 1);
-  const std::string base = "./build/harness_e2e --config " + quote(config_path) +
+  const std::string base = harness_bin() + " --config " + quote(config_path) +
                            " --agents " + quote(agents) + " --max-depth 1";
 
   auto delegate_call = [&](const std::string& profile) {
@@ -970,7 +1008,7 @@ void test_plan_mode_read_only() {
        Reply{final_reply("plan complete")}});
 
   const CommandResult result = run_command(
-      "./build/harness_e2e --config " + quote(config_path) +
+      harness_bin() + " --config " + quote(config_path) +
       " --plan --base-url " + quote(stub.base_url()) +
       " --test-allow-loopback-cleartext " + quote("make a local plan"));
   if (result.exit_code != 0) {
@@ -1020,7 +1058,7 @@ void test_plan_mode_read_only() {
          std::string::npos);
 
   const CommandResult tools = run_command(
-      "./build/harness_e2e --config " + quote(config_path) + " --plan --tools");
+      harness_bin() + " --config " + quote(config_path) + " --plan --tools");
   assert(tools.exit_code == 0);
   assert(tools.output.find("  fs_tree  (") != std::string::npos);
   assert(tools.output.find("  env_info  (") != std::string::npos);
@@ -1061,7 +1099,7 @@ void test_mission_and_swarm() {
                      Reply{final_reply("lane one answer")},
                      Reply{final_reply("lane two answer")}});
   const CommandResult result = run_command(
-      "./build/harness_e2e --config " + quote(config_path) + " --agents " +
+      harness_bin() + " --config " + quote(config_path) + " --agents " +
       quote(agents) + " --mission " + quote(mission_path) + " --base-url " +
       quote(stub.base_url()) + " --test-allow-loopback-cleartext");
   if (result.exit_code != 0) {
@@ -1103,7 +1141,7 @@ void test_swarm_width_limit() {
   Json arguments = Json::object();
   arguments["tasks"] = tasks;
   const CommandResult wide = run_command(
-      "./build/harness_e2e --config " + quote(config_path) +
+      harness_bin() + " --config " + quote(config_path) +
       " --call swarm --args " + quote(arguments.dump()));
   assert(wide.exit_code == 0);
   assert(wide.output.find("hard limit of 8") != std::string::npos);
@@ -1111,7 +1149,7 @@ void test_swarm_width_limit() {
   Json empty = Json::object();
   empty["tasks"] = Json::array();
   const CommandResult none = run_command(
-      "./build/harness_e2e --config " + quote(config_path) +
+      harness_bin() + " --config " + quote(config_path) +
       " --call swarm --args " + quote(empty.dump()));
   assert(none.exit_code == 0);
   assert(none.output.find("non-empty tasks array") != std::string::npos);
@@ -1325,13 +1363,13 @@ void test_local_model_no_key() {
 void test_production_binary_has_no_bypass() {
   StubProvider stub({Reply{"{}"}});
 
-  const CommandResult cleartext = run_command("./build/harness --base-url " + quote(stub.base_url()) +
+  const CommandResult cleartext = run_command(production_bin() + " --base-url " + quote(stub.base_url()) +
                                               " --prompt hello");
   assert(cleartext.exit_code != 0);
   assert(cleartext.output.find("URL policy") != std::string::npos);
   assert(stub.request_count() == 0);
 
-  const CommandResult flag = run_command("./build/harness --test-allow-loopback-cleartext --prompt hello");
+  const CommandResult flag = run_command(production_bin() + " --test-allow-loopback-cleartext --prompt hello");
   assert(flag.exit_code != 0);
   assert(flag.output.find("unknown option") != std::string::npos);
 }

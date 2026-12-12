@@ -1,7 +1,12 @@
 #include "ps5h/plugins.h"
 
 #include <dirent.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 #include <cstdlib>
 #include <cstring>
@@ -24,7 +29,45 @@ bool has_shared_library_suffix(const std::string& name) {
   if (name.size() > 6 && name.compare(name.size() - 6, 6, ".dylib") == 0) {
     return true;
   }
+  if (name.size() > 4 && name.compare(name.size() - 4, 4, ".dll") == 0) {
+    return true;
+  }
   return false;
+}
+
+void* open_library(const std::string& path, std::string* error) {
+#if defined(_WIN32)
+  HMODULE handle = LoadLibraryA(path.c_str());
+  if (handle == nullptr) {
+    *error = "LoadLibrary failed with error " + std::to_string(GetLastError());
+    return nullptr;
+  }
+  return reinterpret_cast<void*>(handle);
+#else
+  void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+  if (handle == nullptr) {
+    const char* message = dlerror();
+    *error = message != nullptr ? message : "dlopen failed";
+  }
+  return handle;
+#endif
+}
+
+void close_library(void* handle) {
+#if defined(_WIN32)
+  if (handle != nullptr) FreeLibrary(reinterpret_cast<HMODULE>(handle));
+#else
+  if (handle != nullptr) dlclose(handle);
+#endif
+}
+
+void* library_symbol(void* handle, const char* name) {
+#if defined(_WIN32)
+  return reinterpret_cast<void*>(GetProcAddress(
+      reinterpret_cast<HMODULE>(handle), name));
+#else
+  return dlsym(handle, name);
+#endif
 }
 
 }  // namespace
@@ -41,7 +84,7 @@ PluginHost::~PluginHost() { unload_all(); }
 
 void PluginHost::unload_all() {
   for (void* handle : handles_) {
-    dlclose(handle);
+    close_library(handle);
   }
   handles_.clear();
 }
@@ -75,16 +118,16 @@ bool PluginHost::load(const std::string& path, std::string* error) {
     return false;
   };
 
-  void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+  std::string open_error;
+  void* handle = open_library(path, &open_error);
   if (handle == nullptr) {
-    const char* message = dlerror();
-    return fail(message != nullptr ? message : "dlopen failed");
+    return fail(open_error);
   }
 
   using InitFn = int (*)(const ps5h_host_api*);
-  auto init = reinterpret_cast<InitFn>(dlsym(handle, "ps5h_plugin_init"));
+  auto init = reinterpret_cast<InitFn>(library_symbol(handle, "ps5h_plugin_init"));
   if (init == nullptr) {
-    dlclose(handle);
+    close_library(handle);
     return fail("plugin does not export ps5h_plugin_init");
   }
 
@@ -98,13 +141,13 @@ bool PluginHost::load(const std::string& path, std::string* error) {
   host.free_string = host_free_string;
 
   if (init(&host) != 0) {
-    dlclose(handle);
+    close_library(handle);
     return fail("ps5h_plugin_init returned non-zero");
   }
 
   using IdFn = const char* (*)(void);
   std::string id = path;
-  auto id_fn = reinterpret_cast<IdFn>(dlsym(handle, "ps5h_plugin_id"));
+  auto id_fn = reinterpret_cast<IdFn>(library_symbol(handle, "ps5h_plugin_id"));
   if (id_fn != nullptr) {
     const char* reported = id_fn();
     if (reported != nullptr) {

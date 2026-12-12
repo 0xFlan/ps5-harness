@@ -1,9 +1,13 @@
 #include "ps5h/resources.h"
 
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#endif
 
 #include <cerrno>
 #include <cstdio>
@@ -15,6 +19,7 @@
 namespace ps5h {
 namespace {
 
+#if !defined(_WIN32)
 unsigned long long from_rlimit(rlim_t value) {
   return value == RLIM_INFINITY ? 0ULL : static_cast<unsigned long long>(value);
 }
@@ -26,8 +31,9 @@ unsigned long long blocks_to_bytes(unsigned long long blocks,
   }
   return blocks * block_size;
 }
+#endif
 
-#if !defined(__linux__)
+#if !defined(__linux__) && !defined(_WIN32)
 MountSpace from_statfs(const struct statfs& entry) {
   MountSpace space;
   space.path = entry.f_mntonname;
@@ -46,6 +52,26 @@ MountSpace from_statfs(const struct statfs& entry) {
 MountSpace from_statvfs(const std::string& path) {
   MountSpace space;
   space.path = path;
+#if defined(_WIN32)
+  std::string target = path;
+  if (target == "/") {
+    char cwd[PATH_MAX] = {};
+    target = (GetCurrentDirectoryA(static_cast<DWORD>(sizeof cwd), cwd) != 0 &&
+              cwd[1] == ':')
+                 ? std::string(cwd, 3)
+                 : std::string("C:/");
+  }
+  ULARGE_INTEGER free_bytes{};
+  ULARGE_INTEGER total_bytes{};
+  ULARGE_INTEGER total_free{};
+  if (!GetDiskFreeSpaceExA(target.c_str(), &free_bytes, &total_bytes,
+                           &total_free)) {
+    space.error = static_cast<int>(GetLastError());
+    return space;
+  }
+  space.free_bytes = static_cast<unsigned long long>(free_bytes.QuadPart);
+  space.total_bytes = static_cast<unsigned long long>(total_bytes.QuadPart);
+#else
   struct statvfs vfs {};
   if (::statvfs(path.c_str(), &vfs) != 0) {
     space.error = errno;
@@ -57,6 +83,7 @@ MountSpace from_statvfs(const std::string& path) {
   space.total_bytes =
       blocks_to_bytes(static_cast<unsigned long long>(vfs.f_blocks),
                       static_cast<unsigned long long>(vfs.f_frsize));
+#endif
   space.ok = true;
   return space;
 }
@@ -74,6 +101,39 @@ std::string format_bytes(unsigned long long bytes) {
 ResourceProfile probe_resources(const std::vector<std::string>& mount_paths) {
   ResourceProfile profile;
 
+#if defined(_WIN32)
+  SYSTEM_INFO system{};
+  GetSystemInfo(&system);
+  profile.cpu_online = static_cast<int>(system.dwNumberOfProcessors);
+  profile.cpu_configured = profile.cpu_online;
+  profile.page_bytes = static_cast<unsigned long long>(system.dwPageSize);
+  MEMORYSTATUSEX memory{};
+  memory.dwLength = sizeof memory;
+  if (GlobalMemoryStatusEx(&memory)) {
+    profile.memory_total_bytes =
+        static_cast<unsigned long long>(memory.ullTotalPhys);
+    profile.memory_available_bytes =
+        static_cast<unsigned long long>(memory.ullAvailPhys);
+    profile.memory_available_known = true;
+  }
+  const int stdio_limit = _getmaxstdio();
+  if (stdio_limit > 0) {
+    profile.limits.nofile_soft = static_cast<unsigned long long>(stdio_limit);
+    profile.limits.nofile_hard = profile.limits.nofile_soft;
+  }
+  const DWORD drives = GetLogicalDrives();
+  for (char letter = 'A'; letter <= 'Z'; ++letter) {
+    if ((drives & (1u << (letter - 'A'))) == 0) continue;
+    const std::string root = std::string(1, letter) + ":/";
+    const UINT type = GetDriveTypeA(root.c_str());
+    if (type != DRIVE_FIXED && type != DRIVE_REMOTE && type != DRIVE_RAMDISK) {
+      continue;
+    }
+    MountSpace mount = from_statvfs(root);
+    mount.type = "windows";
+    if (mount.ok) profile.mounts.push_back(mount);
+  }
+#else
   const long online = ::sysconf(_SC_NPROCESSORS_ONLN);
   if (online > 0) {
     profile.cpu_online = static_cast<int>(online);
@@ -162,6 +222,7 @@ ResourceProfile probe_resources(const std::vector<std::string>& mount_paths) {
 #endif
 #endif
 
+#endif
   profile.candidates.reserve(mount_paths.size());
   for (const std::string& path : mount_paths) {
     profile.candidates.push_back(from_statvfs(path));

@@ -1,3 +1,4 @@
+#if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -6,6 +7,9 @@
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
+
+#include "ps5h/net.h"
 
 #include <cassert>
 #include <chrono>
@@ -29,8 +33,8 @@ using namespace ps5h;
 namespace {
 
 int free_port() {
-  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-  assert(fd >= 0);
+  const net::Socket fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  assert(net::valid(fd));
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -39,13 +43,13 @@ int free_port() {
   socklen_t length = sizeof address;
   assert(::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0);
   const int port = ntohs(address.sin_port);
-  ::close(fd);
+  net::close_socket(fd);
   return port;
 }
 
 int free_udp_port() {
-  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-  assert(fd >= 0);
+  const net::Socket fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  assert(net::valid(fd));
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -54,27 +58,25 @@ int free_udp_port() {
   socklen_t length = sizeof address;
   assert(::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0);
   const int port = ntohs(address.sin_port);
-  ::close(fd);
+  net::close_socket(fd);
   return port;
 }
 
 std::string udp_discover(int port) {
-  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-  assert(fd >= 0);
-  timeval timeout{};
-  timeout.tv_sec = 2;
-  assert(::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0);
+  const net::Socket fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  assert(net::valid(fd));
+  assert(net::set_recv_timeout(fd, 2000));
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   address.sin_port = htons(static_cast<unsigned short>(port));
   const std::string query = "PS5H_DISCOVER_V1\n";
-  assert(::sendto(fd, query.data(), query.size(), 0,
+  assert(::sendto(fd, query.data(), static_cast<int>(query.size()), 0,
                   reinterpret_cast<sockaddr*>(&address), sizeof address) ==
-         static_cast<ssize_t>(query.size()));
+         static_cast<int>(query.size()));
   char buffer[4096];
-  const ssize_t got = ::recv(fd, buffer, sizeof buffer, 0);
-  ::close(fd);
+  const ssize_t got = ::recv(fd, buffer, static_cast<int>(sizeof buffer), 0);
+  net::close_socket(fd);
   assert(got > 0);
   return std::string(buffer, static_cast<std::size_t>(got));
 }
@@ -83,17 +85,15 @@ std::string request(int port, const std::string& method, const std::string& path
                     const std::string& token,
                     const std::string& body = std::string(),
                     bool tolerate_failure = false) {
-  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-  assert(fd >= 0);
-  timeval timeout{};
-  timeout.tv_sec = 2;
-  assert(::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0);
+  const net::Socket fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  assert(net::valid(fd));
+  assert(net::set_recv_timeout(fd, 2000));
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   address.sin_port = htons(static_cast<unsigned short>(port));
   if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) {
-    ::close(fd);
+    net::close_socket(fd);
     if (!tolerate_failure) assert(false);
     return std::string();
   }
@@ -104,16 +104,16 @@ std::string request(int port, const std::string& method, const std::string& path
             std::to_string(body.size()) + "\r\n";
   }
   head += "Connection: close\r\n\r\n";
-  const ssize_t head_sent = ::send(fd, head.data(), head.size(), 0);
+  const ssize_t head_sent = ::send(fd, head.data(), static_cast<int>(head.size()), 0);
   if (head_sent != static_cast<ssize_t>(head.size())) {
-    ::close(fd);
+    net::close_socket(fd);
     if (!tolerate_failure) assert(false);
     return std::string();
   }
   if (!body.empty()) {
-    const ssize_t body_sent = ::send(fd, body.data(), body.size(), 0);
+    const ssize_t body_sent = ::send(fd, body.data(), static_cast<int>(body.size()), 0);
     if (body_sent != static_cast<ssize_t>(body.size())) {
-      ::close(fd);
+      net::close_socket(fd);
       if (!tolerate_failure) assert(false);
       return std::string();
     }
@@ -121,10 +121,10 @@ std::string request(int port, const std::string& method, const std::string& path
   std::string response;
   char buffer[4096];
   ssize_t got = 0;
-  while ((got = ::recv(fd, buffer, sizeof buffer, 0)) > 0) {
+  while ((got = ::recv(fd, buffer, static_cast<int>(sizeof buffer), 0)) > 0) {
     response.append(buffer, static_cast<std::size_t>(got));
   }
-  ::close(fd);
+  net::close_socket(fd);
   if (got < 0 && !tolerate_failure) assert(false);
   return response;
 }
@@ -137,15 +137,15 @@ std::string body_of(const std::string& response) {
 
 int wait_for_server(int port) {
   for (int i = 0; i < 100; ++i) {
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
+    const net::Socket fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (!net::valid(fd)) return -1;
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     address.sin_port = htons(static_cast<unsigned short>(port));
     const int result =
         ::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof address);
-    ::close(fd);
+    net::close_socket(fd);
     if (result == 0) return 0;
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
@@ -154,7 +154,11 @@ int wait_for_server(int port) {
 
 int child_server(int port, int discovery_port, const std::string& token,
                  const std::string& network_gate) {
+#if defined(_WIN32)
+  std::freopen("NUL", "w", stderr);
+#else
   std::freopen("/dev/null", "w", stderr);
+#endif
   assert(::setenv("PS5H_TEST_NETWORK_GATE", network_gate.c_str(), 1) == 0);
   ToolRegistry registry;
   ModelConfig config;
@@ -224,12 +228,13 @@ int child_server(int port, int discovery_port, const std::string& token,
   return run_server(server, agent, session, options, registry, activity, quiet);
 }
 
+#if !defined(_WIN32)
 void set_network_gate(const std::string& path, bool down) {
   if (down) {
-    const int fd = ::open(path.c_str(), O_CREAT | O_WRONLY, 0600);
-    assert(fd >= 0);
-    assert(::write(fd, "x", 1) == 1);
-    ::close(fd);
+    FILE* file = std::fopen(path.c_str(), "wb");
+    assert(file != nullptr);
+    assert(std::fputc('x', file) == 'x');
+    std::fclose(file);
     return;
   }
   assert(::unlink(path.c_str()) == 0);
@@ -256,6 +261,7 @@ long long wait_for_generation(int port, const std::string& token,
   assert(false);
   return previous;
 }
+#endif
 
 }  // namespace
 
@@ -263,6 +269,14 @@ int main() {
   const int port = free_port();
   const int discovery_port = free_udp_port();
   const std::string token = "0123456789abcdef";
+#if defined(_WIN32)
+  const std::string network_gate =
+      "ps5h-server-test-network-gate-" + std::to_string(::getpid());
+  ::unlink(network_gate.c_str());
+  std::thread server_thread([&]() {
+    child_server(port, discovery_port, token, network_gate);
+  });
+#else
   const std::string network_gate =
       "/tmp/ps5h-server-test-network-gate-" + std::to_string(::getpid());
   ::unlink(network_gate.c_str());
@@ -271,6 +285,7 @@ int main() {
   if (child == 0) {
     _exit(child_server(port, discovery_port, token, network_gate));
   }
+#endif
   assert(wait_for_server(port) == 0);
 
   const std::string page = request(port, "GET", "/", "");
@@ -502,7 +517,9 @@ int main() {
   // resume:
   // the old listeners must keep serving while the supervisor waits, the
   // generation must not advance until the network is back, and the bind must
-  // then succeed. The gate is a test-only server.cpp hook.
+  // then succeed. The gate is a test-only server.cpp hook. Windows has no
+  // SIGCONT and no rest-mode freeze, so this leg runs on POSIX only.
+#if !defined(_WIN32)
   set_network_gate(network_gate, true);
   assert(::kill(child, SIGCONT) == 0);
   std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -545,9 +562,13 @@ int main() {
   const long long generation_after_second =
       wait_for_generation(port, token, generation_after_first);
   assert(generation_after_second > generation_after_first);
+#endif
 
   const std::string shutdown = request(port, "POST", "/api/shutdown", token);
   assert(shutdown.find("200 OK") != std::string::npos);
+#if defined(_WIN32)
+  server_thread.join();
+#else
   int status = 0;
   bool exited = false;
   for (int i = 0; i < 50; ++i) {
@@ -559,6 +580,7 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
   assert(exited);
+#endif
   std::printf("server_test: ok (port %d)\n", port);
   return 0;
 }

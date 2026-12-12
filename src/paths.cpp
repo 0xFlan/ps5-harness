@@ -1,5 +1,6 @@
 #include "ps5h/paths.h"
 
+#include <cctype>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -9,9 +10,59 @@
 #include <unistd.h>
 
 namespace ps5h {
+namespace {
 
-std::string canonical_path(const std::string& path) {
-  if (path.empty() || path.front() != '/') {
+bool absolute_path(const std::string& path) {
+#if defined(_WIN32)
+  // Drive-absolute (C:/x) or UNC (//server/share). A bare /x is drive-relative
+  // on Windows, so it is not accepted as a root.
+  if (path.size() >= 3 && std::isalpha(static_cast<unsigned char>(path[0])) &&
+      path[1] == ':' && (path[2] == '/' || path[2] == '\\')) {
+    return true;
+  }
+  return path.size() >= 2 && path[0] == '/' && path[1] == '/';
+#else
+  return !path.empty() && path.front() == '/';
+#endif
+}
+
+std::string normalise_separators(std::string path) {
+#if defined(_WIN32)
+  for (char& c : path) {
+    if (c == '\\') c = '/';
+  }
+#endif
+  return path;
+}
+
+bool is_root(const std::string& path) {
+  if (path == "/") return true;
+  return path.size() == 3 && path[1] == ':' && path[2] == '/';
+}
+
+std::string trim_trailing_slashes(std::string path) {
+  while (path.size() > 1 && path.back() == '/') {
+    if (path.size() == 3 && path[1] == ':') break;
+    path.pop_back();
+  }
+  return path;
+}
+
+bool under_root(const std::string& canonical, const std::string& root) {
+  if (canonical == root) return true;
+  if (root.size() == 3 && root[1] == ':') {
+    return canonical.rfind(root, 0) == 0;
+  }
+  return canonical.size() > root.size() &&
+         canonical.compare(0, root.size(), root) == 0 &&
+         canonical[root.size()] == '/';
+}
+
+}  // namespace
+
+std::string canonical_path(const std::string& raw_path) {
+  const std::string path = normalise_separators(raw_path);
+  if (!absolute_path(path)) {
     return std::string();
   }
 
@@ -25,7 +76,7 @@ std::string canonical_path(const std::string& path) {
   std::string current = path;
   std::vector<std::string> tail;
   while (true) {
-    if (current.empty() || current == "/") {
+    if (current.empty() || is_root(current)) {
       break;
     }
     std::size_t slash = current.find_last_of('/');
@@ -37,7 +88,13 @@ std::string canonical_path(const std::string& path) {
       return std::string();
     }
     tail.push_back(base);
-    current = slash == 0 ? "/" : current.substr(0, slash);
+    if (slash == 0) {
+      current = "/";
+    } else if (slash == 2 && current[1] == ':') {
+      current = current.substr(0, 3);
+    } else {
+      current = current.substr(0, slash);
+    }
 
     if (::realpath(current.c_str(), resolved) != nullptr) {
       std::string out = resolved;
@@ -67,10 +124,7 @@ PathGuard PathGuard::from_roots(const std::vector<std::string>& roots,
       }
       return PathGuard{};
     }
-    while (canonical.size() > 1 && canonical.back() == '/') {
-      canonical.pop_back();
-    }
-    guard.roots_.push_back(canonical);
+    guard.roots_.push_back(trim_trailing_slashes(canonical));
   }
   if (guard.roots_.empty() && error != nullptr) {
     *error = "no usable allowed roots";
@@ -87,12 +141,7 @@ bool PathGuard::allows(const std::string& target) const {
     return false;
   }
   for (const auto& root : roots_) {
-    if (canonical == root) {
-      return true;
-    }
-    if (canonical.size() > root.size() &&
-        canonical.compare(0, root.size(), root) == 0 &&
-        canonical[root.size()] == '/') {
+    if (under_root(canonical, root)) {
       return true;
     }
   }
@@ -113,7 +162,15 @@ bool looks_secret(const std::string& canonical_path) {
   if (lower.find(".key") != std::string::npos || lower.find(".pem") != std::string::npos) {
     return true;
   }
+  // "ps5-harness" is also the repository directory name. Match the file name,
+  // not a parent directory, so a checkout under .../ps5-harness still reads.
+  const std::size_t slash = lower.find_last_of('/');
+  const std::string base = slash == std::string::npos ? lower : lower.substr(slash + 1);
+  if (base.rfind("ps5-harness", 0) == 0) {
+    return true;
+  }
   for (const char* needle : kDenied) {
+    if (std::strcmp(needle, "ps5-harness") == 0) continue;
     if (lower.find(needle) != std::string::npos) {
       return true;
     }

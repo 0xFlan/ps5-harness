@@ -98,6 +98,7 @@ void test_rejects_escapes_and_security_keys() {
   assert(!absolute.ok);
   assert(absolute.error.find("relative") != std::string::npos);
 
+#if !defined(_WIN32)
   const std::string link = root + "/link.md";
   assert(::symlink("/etc/hosts", link.c_str()) == 0);
   write_text(root + "/linked.json",
@@ -105,6 +106,7 @@ void test_rejects_escapes_and_security_keys() {
   const AgentProfileLoad linked = load_agent_profile(root, "linked");
   assert(!linked.ok);
   assert(linked.error.find("outside") != std::string::npos);
+#endif
 
   write_text(root + "/roots.json",
              R"({"system_prompt": "x", "allowed_roots": ["/"]})");

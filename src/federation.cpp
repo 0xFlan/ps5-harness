@@ -10,6 +10,8 @@
 #include <unistd.h>
 #endif
 
+#include "ps5h/net.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -478,22 +480,15 @@ Json PeerMesh::discover(int port, int timeout_ms) const {
     out["nodes"] = nodes;
     return out;
   }
-#if defined(_WIN32)
-  out["ok"] = false;
-  out["error"] = "discovery is not implemented on this platform";
-  out["nodes"] = nodes;
-  return out;
-#else
   timeout_ms = std::max(100, std::min(timeout_ms, 5000));
-  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-  if (fd < 0) {
+  const net::Socket fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  if (!net::valid(fd)) {
     out["ok"] = false;
     out["error"] = "cannot open a discovery socket";
     out["nodes"] = nodes;
     return out;
   }
-  int broadcast = 1;
-  ::setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof broadcast);
+  net::set_broadcast(fd);
   const std::string query = "PS5H_DISCOVER_V1";
 
   auto send_to = [&](std::uint32_t address) {
@@ -501,14 +496,17 @@ Json PeerMesh::discover(int port, int timeout_ms) const {
     target.sin_family = AF_INET;
     target.sin_port = htons(static_cast<unsigned short>(port));
     target.sin_addr.s_addr = address;
-    ::sendto(fd, query.data(), query.size(), 0,
+    ::sendto(fd, query.data(), static_cast<int>(query.size()), 0,
              reinterpret_cast<sockaddr*>(&target), sizeof target);
   };
   send_to(htonl(INADDR_BROADCAST));
 
   // A limited broadcast is dropped by some access points and by networks that
   // put each client on its own segment. Also target each interface's subnet
-  // broadcast so a PS5 on Wi-Fi and a laptop on Ethernet still meet.
+  // broadcast so a PS5 on Wi-Fi and a laptop on Ethernet still meet. Windows
+  // sends the limited broadcast on its default interface; that covers the
+  // common one-LAN case without per-adapter netmask enumeration.
+#if !defined(_WIN32)
   struct ifaddrs* interfaces = nullptr;
   if (::getifaddrs(&interfaces) == 0) {
     for (struct ifaddrs* it = interfaces; it != nullptr; it = it->ifa_next) {
@@ -526,6 +524,7 @@ Json PeerMesh::discover(int port, int timeout_ms) const {
     }
     ::freeifaddrs(interfaces);
   }
+#endif
 
   std::vector<std::string> seen;
   const auto deadline = std::chrono::steady_clock::now() +
@@ -536,13 +535,15 @@ Json PeerMesh::discover(int port, int timeout_ms) const {
                                deadline - std::chrono::steady_clock::now())
                                .count();
     if (remaining <= 0) break;
-    pollfd descriptor{fd, POLLIN, 0};
-    const int ready = ::poll(&descriptor, 1,
-                             static_cast<int>(std::min<long long>(remaining, 250)));
+    pollfd descriptor{};
+    descriptor.fd = fd;
+    descriptor.events = POLLIN;
+    const int ready = net::poll_sockets(
+        &descriptor, 1, static_cast<int>(std::min<long long>(remaining, 250)));
     if (ready <= 0) continue;
     sockaddr_in from{};
     socklen_t from_length = sizeof from;
-    const ssize_t got = ::recvfrom(fd, buffer, sizeof buffer - 1, 0,
+    const ssize_t got = ::recvfrom(fd, buffer, static_cast<int>(sizeof buffer - 1), 0,
                                    reinterpret_cast<sockaddr*>(&from), &from_length);
     if (got <= 0) continue;
     Json reply;
@@ -572,11 +573,10 @@ Json PeerMesh::discover(int port, int timeout_ms) const {
     item["self"] = !node.empty() && node == self_.name && build == self_.build;
     nodes.push_back(item);
   }
-  ::close(fd);
+  net::close_socket(fd);
   out["ok"] = true;
   out["nodes"] = nodes;
   return out;
-#endif
 }
 
 void register_peer_tools(ToolRegistry& registry, std::shared_ptr<PeerMesh> mesh) {

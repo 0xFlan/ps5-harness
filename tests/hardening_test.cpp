@@ -1,11 +1,15 @@
 // Host tests for the P1 hardening work: path canonicalisation (A1), secret
 // redaction (A2), streaming downloads (A3), URL policy (A4) and tool deadlines.
 
+#if !defined(_WIN32)
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
+
+#include "ps5h/net.h"
 
 #include <cassert>
 #include <chrono>
@@ -53,9 +57,8 @@ class FixtureServer {
  public:
   explicit FixtureServer(std::string body) : body_(std::move(body)) {
     listener_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    assert(listener_ >= 0);
-    int yes = 1;
-    ::setsockopt(listener_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+    assert(net::valid(listener_));
+    net::set_reuseaddr(listener_);
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -71,7 +74,7 @@ class FixtureServer {
   ~FixtureServer() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
-    ::close(listener_);
+    net::close_socket(listener_);
   }
 
   std::string url(const std::string& path) const {
@@ -83,33 +86,36 @@ class FixtureServer {
     while (!stop_) {
       // poll() rather than a blocking accept(): closing or shutting down a
       // listening socket does not reliably wake a thread parked in accept().
-      pollfd probe{listener_, POLLIN, 0};
-      const int ready = ::poll(&probe, 1, 100);
+      pollfd probe{};
+      probe.fd = listener_;
+      probe.events = POLLIN;
+      const int ready = net::poll_sockets(&probe, 1, 100);
       if (ready <= 0) {
         continue;
       }
-      int client = ::accept(listener_, nullptr, nullptr);
-      if (client < 0) continue;
+      net::Socket client = ::accept(listener_, nullptr, nullptr);
+      if (!net::valid(client)) continue;
       char request[4096];
-      const ssize_t read = ::recv(client, request, sizeof request - 1, 0);
+      const ssize_t read = ::recv(client, request, static_cast<int>(sizeof request - 1), 0);
       (void)read;
       std::string header = "HTTP/1.1 200 OK\r\nContent-Length: " +
                            std::to_string(body_.size()) +
                            "\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n";
-      ::send(client, header.data(), header.size(), 0);
+      ::send(client, header.data(), static_cast<int>(header.size()), 0);
       std::size_t sent = 0;
       while (sent < body_.size()) {
-        const ssize_t chunk = ::send(client, body_.data() + sent, body_.size() - sent, 0);
+        const ssize_t chunk = ::send(client, body_.data() + sent,
+                                     static_cast<int>(body_.size() - sent), 0);
         if (chunk <= 0) break;
         sent += static_cast<std::size_t>(chunk);
       }
-      ::close(client);
+      net::close_socket(client);
       if (++served_ >= 2) return;
     }
   }
 
   std::string body_;
-  int listener_ = -1;
+  net::Socket listener_ = net::kInvalid;
   int port_ = 0;
   int served_ = 0;
   bool stop_ = false;
@@ -138,9 +144,13 @@ void test_path_guard() {
   assert(!guard.allows("relative/path"));
 
   // Symlink escape: a link inside the root pointing at a sibling directory.
+  // Windows needs a privilege to create symlinks; the canonical-path checks
+  // above still cover the escape rules there.
+#if !defined(_WIN32)
   const std::string link = inside + "/link";
   assert(::symlink(sibling.c_str(), link.c_str()) == 0);
   assert(!guard.allows(link + "/evil"));
+#endif
 
   // Secret paths are recognised after canonicalisation.
   assert(looks_secret(inside + "/config.json"));

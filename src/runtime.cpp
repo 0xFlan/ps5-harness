@@ -1,9 +1,14 @@
 #include "ps5h/runtime.h"
 
+#if defined(_WIN32)
+#include <windows.h>
+#include <sys/stat.h>
+#else
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -19,9 +24,11 @@ constexpr unsigned long long kMiB = 1024ULL * 1024ULL;
 constexpr unsigned long long kFdsPerWorker = 8;
 constexpr unsigned long long kFdReserve = 24;
 
+#if !defined(_WIN32)
 unsigned long long from_rlimit(rlim_t value) {
   return value == RLIM_INFINITY ? 0ULL : static_cast<unsigned long long>(value);
 }
+#endif
 
 std::string limit_text(unsigned long long value) {
   return value == 0 ? "unlimited" : std::to_string(value);
@@ -32,7 +39,7 @@ std::string directory_of(const std::string& path) {
   if (::stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode)) {
     return path;
   }
-  const std::size_t slash = path.find_last_of('/');
+  const std::size_t slash = path.find_last_of("/\\");
   if (slash == std::string::npos) {
     return ".";
   }
@@ -98,6 +105,14 @@ RuntimeBudget budget_from_profile(const ResourceProfile& profile) {
 
 FdLimit raise_fd_limit() {
   FdLimit result;
+#if defined(_WIN32)
+  const int limit = _getmaxstdio();
+  if (limit > 0) {
+    result.soft = static_cast<unsigned long long>(limit);
+    result.hard = result.soft;
+  }
+  return result;
+#else
   struct rlimit current {};
   if (::getrlimit(RLIMIT_NOFILE, &current) != 0) {
     result.error = errno;
@@ -117,11 +132,24 @@ FdLimit raise_fd_limit() {
     }
   }
   return result;
+#endif
 }
 
 StorageBudget download_budget(const std::string& path) {
   StorageBudget budget;
   const std::string directory = directory_of(path);
+#if defined(_WIN32)
+  ULARGE_INTEGER free_bytes{};
+  ULARGE_INTEGER total_bytes{};
+  ULARGE_INTEGER total_free{};
+  if (!GetDiskFreeSpaceExA(directory.c_str(), &free_bytes, &total_bytes,
+                           &total_free)) {
+    budget.error = static_cast<int>(GetLastError());
+    return budget;
+  }
+  budget.free_bytes = static_cast<unsigned long long>(free_bytes.QuadPart);
+  const unsigned long long total = static_cast<unsigned long long>(total_bytes.QuadPart);
+#else
   struct statvfs vfs {};
   if (::statvfs(directory.c_str(), &vfs) != 0) {
     budget.error = errno;
@@ -131,6 +159,7 @@ StorageBudget download_budget(const std::string& path) {
       static_cast<unsigned long long>(vfs.f_bavail) * static_cast<unsigned long long>(vfs.f_frsize);
   const unsigned long long total =
       static_cast<unsigned long long>(vfs.f_blocks) * static_cast<unsigned long long>(vfs.f_frsize);
+#endif
   // Keep 1% of the filesystem (up to 64 MiB) for logs, state and the next tool.
   budget.reserve_bytes = std::min<unsigned long long>(total / 100, 64ULL * kMiB);
   budget.capacity =

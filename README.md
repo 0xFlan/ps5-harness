@@ -80,6 +80,7 @@ technical terms on first use.
 - [Choose a model and endpoint](#choose-a-model-and-endpoint)
 - [Start the browser workspace](#start-the-browser-workspace)
 - [Connect sessions on other machines (LAN)](#connect-sessions-on-other-machines-lan)
+- [Run a Windows node](#run-a-windows-node)
 - [Run on a PS5](#run-on-a-ps5)
 - [Tools](#tools)
 - [Skills](#skills)
@@ -149,13 +150,13 @@ technical terms on first use.
 
 ## Quick start on a host
 
-The core has no PS5 build dependency. It builds on macOS and Linux.
+The core has no PS5 build dependency. It builds on macOS, Linux and Windows.
 
 Requirements:
 
 - A C++20 compiler and `make`.
 - libcurl and OpenSSL development files.
-- A POSIX shell.
+- A POSIX shell (the MSYS2 MINGW64 shell on Windows).
 
 Build and test:
 
@@ -508,8 +509,57 @@ broadcast, but a node joins only when you add its URL and token.
 
 The link carries no files and no shell. It starts one bounded agent turn on the
 other machine. Each node needs an entry for the other if you want calls in both
-directions. The peer protocol is the same on PS5, macOS and Linux. A native
-Windows build is not in this tree. See [`docs/PEERS.md`](docs/PEERS.md).
+directions. The peer protocol is the same on PS5, macOS, Linux and Windows. See
+[`docs/PEERS.md`](docs/PEERS.md).
+
+### Run a Windows node
+
+The host harness builds as a native Windows x64 program. It uses Winsock, not
+Cygwin. Windows 10 and Windows 11 are supported.
+
+Install [MSYS2](https://www.msys2.org/), open the **MINGW64** shell, and install
+the toolchain and libraries:
+
+```bash
+pacman -S --needed make mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf \
+  mingw-w64-x86_64-curl mingw-w64-x86_64-openssl
+make
+```
+
+The binary is `build\harness.exe`. It reports `"platform": "windows"` in
+`/api/node` and in `peer_list`.
+
+Put the node config in `C:\ps5h\windows-mesh.json`. Use drive-absolute roots:
+
+```json
+{
+  "node_name": "windows-pc",
+  "peer_turns": true,
+  "allowed_roots": ["C:/Users/you/ps5h"],
+  "read_roots": ["C:/Users/you/ps5h"],
+  "peers": [
+    {"name": "mac", "url": "http://192.168.4.26:8787", "token": "<mac token>"}
+  ]
+}
+```
+
+Start the node:
+
+```powershell
+.\build\harness.exe --config C:\ps5h\windows-mesh.json --serve 8787 --serve-token <windows token> --session C:\ps5h\session.json
+```
+
+Allow inbound TCP 8787 on the private network. UDP 8799 is the discovery port.
+Then list the peers and call one:
+
+```powershell
+.\build\harness.exe --config C:\ps5h\windows-mesh.json --call peer_list
+.\build\harness.exe --config C:\ps5h\windows-mesh.json --call peer_ask --args '{"peer":"mac","task":"List the files in the shared folder."}'
+```
+
+The Windows build uses a provider endpoint. The on-console llama.cpp runtime is
+not part of the Windows build. Rest-mode resume is a PS5 path; Windows uses the
+wall-clock and network checks.
 
 ## Run on a PS5
 
@@ -893,6 +943,10 @@ The host build links the llama.cpp archives in `.deps/llama-host`; the PS5
 build links `.deps/llama-ps5`. Build notes are in
 [`docs/LOCAL-MODEL.md`](docs/LOCAL-MODEL.md).
 
+On Windows, run `make` and `make test` from the MSYS2 MINGW64 shell. The
+Windows build uses `-Werror`. CI also runs `tools/peer_smoke.py`, which starts
+two nodes on loopback and checks a real `peer_ask` answer.
+
 For the cross build, follow [`platform/ps5/BUILD.md`](platform/ps5/BUILD.md).
 The build needs the pinned payload SDK, PacBrew, LLVM tools and the PS5
 llama.cpp archives. A typical command is:
@@ -924,6 +978,7 @@ The security model is in [`docs/SECURITY.md`](docs/SECURITY.md).
 | Console tool surface | Verified in prior hardware runs | `env_info`, `fs_tree`, `file_info`, `fs_strings`, skills, edits, delegation, plan mode, and package checks are recorded in `docs/CONSOLE-REPORT.md`. |
 | Console model picker | Verified on console | The console serves the new panel on the single harness listener at port 8792. Legacy listeners on 8789/8790/8791 were retired. The panel switched the live process to DeepSeek and completed a real Venice turn with 3,188 tokens; see Figures 2 and 3. |
 | LAN session mesh | Verified on host | `federation_test` covers origin, name and token rules, probe, 401, a busy peer, a network error, the task cap, the three tools and token redaction. `server_test` covers `/api/node`, `/api/peers`, a probe against a dead peer and a full `/api/peer/ask` turn through the stub model. Two live harness processes on one host were run on 2026-12-12: node A listed node B and got `answer from node B` through `peer_ask` (16 tokens, 1 step). No console-to-Mac turn has been made. |
+| Windows host | CI job added, first run pending | The `windows-latest` job builds with `-Werror`, runs `make test` (including `federation_test` and `server_test`), and runs `tools/peer_smoke.py`: node A lists node B and `peer_ask` returns `answer from node B`; node B reports `platform: windows`. |
 | Console driver | Verified on host | `console_ui_test` drives navigation, field entry, a model apply, a composer send and a 15-step flow, and checks that a mismatch stops at its own index. A live `--serve` turn with a stub provider called `screen_press {"button":"r1"}` and `/api/ui` then reported panel `tools`, focus `rail:tools`, driving true. `--ui-flow` runs the same executor with no model. `server_test` reports `model:id` through the page path and checks `/api/ui` moves to that panel without claiming the agent is driving. No console run yet. |
 | Rest-mode resume | Host simulation only | `server_test` covers `SIGCONT`, network gating, and listener rebind. A real rest-mode suspend is not tested on hardware. |
 | Real controller and dictation | Not tested on hardware | Browser input paths are covered by host and reconnect tests. No physical controller or microphone was used. |
@@ -966,8 +1021,9 @@ a console performance result. The pass removed the temporary key file.
 - A peer link is cleartext HTTP by default, and its token gives full access to
   that node. Use a trusted network, or `https://` peer URLs. Each link works in
   one direction only.
-- The mesh runs on PS5, macOS and Linux. A native Windows build does not exist
-  yet.
+- The mesh runs on PS5, macOS, Linux and Windows. The Windows build uses a
+  provider endpoint; the on-console llama.cpp runtime is not built for Windows.
+  Rest-mode resume is POSIX-only.
 - The console validation covers one direct model turn and a runtime switch, not
   a full console swarm. Run your own bounded mission before relying on swarm
   performance on the console.

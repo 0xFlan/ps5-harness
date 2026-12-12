@@ -31,9 +31,16 @@ std::string read_file(const std::string& path) {
 }
 
 bool mode_is_0777(const std::string& path) {
+#if defined(_WIN32)
+  // Windows has no POSIX mode bits; the install still makes the files
+  // writable, and the content checks below cover the result.
+  (void)path;
+  return true;
+#else
   struct stat info {};
   assert(::lstat(path.c_str(), &info) == 0);
   return (info.st_mode & 0777) == 0777;
+#endif
 }
 
 struct FakeRegistry {
