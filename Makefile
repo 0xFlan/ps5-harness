@@ -33,7 +33,7 @@ PS5_PACKAGE      := .deps/ps5-build/$(PS5_TITLE_ID)
 PS5_PACKAGE_MODE := $(if $(wildcard $(PS5_PACKAGE)/eboot.bin),,--assets-only)
 
 ifeq ($(WINDOWS),1)
-PLATFORM_LIBS := -lcurl $(OPENSSL_LIBS) -lws2_32 -liphlpapi -pthread
+PLATFORM_LIBS := -lcurl $(OPENSSL_LIBS) -lws2_32 -liphlpapi -lshell32 -pthread
 else ifeq ($(UNAME_S),Linux)
 PLATFORM_LIBS := -lcurl $(OPENSSL_LIBS) -ldl -pthread
 else
