@@ -677,7 +677,9 @@ void test_skill_and_edit_tools() {
   const std::string outside = directory + "-outside.txt";
   write_text(outside, "OUTSIDE\n");
   write_text(directory + "/skill-escape.txt", "PARENT\n");
+#if !defined(_WIN32)
   assert(::symlink(outside.c_str(), (skill + "/leak.txt").c_str()) == 0);
+#endif
 
   const std::string target = directory + "/notes.txt";
   write_text(target, "alpha old omega\n");
@@ -722,6 +724,7 @@ void test_skill_and_edit_tools() {
   assert(escaped.output.find("outside the skill directory") !=
          std::string::npos);
 
+#if !defined(_WIN32)
   Json link_args = Json::object();
   link_args["name"] = "console-notes";
   link_args["resource"] = "leak.txt";
@@ -729,6 +732,7 @@ void test_skill_and_edit_tools() {
   assert(linked.output.find("outside the skill directory") !=
          std::string::npos);
   assert(linked.output.find("OUTSIDE") == std::string::npos);
+#endif
 
   Json secret_args = Json::object();
   secret_args["name"] = "console-notes";
