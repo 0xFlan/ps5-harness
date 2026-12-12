@@ -647,8 +647,8 @@ void print_usage() {
       "  --no-peer-turns      Let peers see this node but refuse their turns\n"
       "  --share-compute      Share the on-device model with token-authenticated peers\n"
       "  --compute-peer <n>   Use peer <n>'s shared on-device model for this node's turns\n"
-      "  --desktop            Desktop workspace: free port + browser app window\n"
-      "  --session <file>     Persist the browser conversation to this JSON file\n"
+      "  --desktop            Use the native desktop workspace root (app backend)\n"
+      "  --session <file>     Persist the conversation to this JSON file\n"
       "  --context-chars <n>  Transcript budget before compaction (default 120000)\n"
       "  --web-shell <file>   Console web-app shell for the home-screen tile\n"
       "  --homebrew-root <dir> Homebrew scan root (default: /data/homebrew)\n"
@@ -1734,16 +1734,8 @@ int main(int argc, char** argv) {
     server.mesh = mesh;
     server.allow_peer_turns = peer_turns;
     server.share_compute = share_compute;
-    server.desktop = desktop;
     server.has_compute_fallback = have_compute_fallback;
     server.compute_fallback = compute_fallback;
-    if (desktop) {
-      server.open_url = [runtime_log](const std::string& url) {
-        if (!open_desktop_url(url)) {
-          runtime_log("desktop: browser launch failed; open the logged URL manually");
-        }
-      };
-    }
     home_tile.deeplink_port = serve_port;
     server.home_tile = home_tile;
     const int server_result = run_server(server, agent, session, options, registry,

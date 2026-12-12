@@ -16,7 +16,7 @@ jobs:
 
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libgtk-3-dev pkg-config
 
       - name: Set up Node for the browser runtime test
         uses: actions/setup-node@v4
@@ -28,6 +28,9 @@ jobs:
 
       - name: Desktop bundle
         run: make desktop-bundle
+
+      - name: Native desktop smoke
+        run: ./build/ps5h-desktop --smoke
 
       - name: Test
         run: make test
@@ -70,6 +73,9 @@ jobs:
 
       - name: Desktop bundle
         run: make desktop-bundle
+
+      - name: Native desktop smoke
+        run: ./build/ps5h-desktop.exe --smoke
 
       - name: Test
         run: make test

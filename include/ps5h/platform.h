@@ -11,12 +11,6 @@
 // Windows MoveFileEx needs MOVEFILE_REPLACE_EXISTING to do the same.
 bool ps5h_replace_file(const char* source, const char* destination);
 
-// Open the desktop workspace URL in a browser app window when a Chromium-based
-// browser is available, otherwise in the default browser. Returns false when
-// no launcher could be started. The caller supplies the token-bearing loopback
-// URL and must not log it.
-bool open_desktop_url(const std::string& url);
-
 #ifndef O_BINARY
 #define O_BINARY 0
 #endif

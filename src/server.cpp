@@ -2,7 +2,6 @@
 
 #include "ps5h/console_ui.h"
 #include "ps5h/net.h"
-#include "ps5h/platform.h"
 
 #if !defined(_WIN32)
 #include <signal.h>
@@ -343,24 +342,6 @@ void install_resume_handler(LogFn log) {
   }
 }
 #endif
-
-std::string url_escape(const std::string& value) {
-  static const char* hex = "0123456789ABCDEF";
-  std::string out;
-  out.reserve(value.size());
-  for (unsigned char c : value) {
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' ||
-        c == '~') {
-      out.push_back(static_cast<char>(c));
-    } else {
-      out.push_back('%');
-      out.push_back(hex[c >> 4]);
-      out.push_back(hex[c & 0x0f]);
-    }
-  }
-  return out;
-}
 
 std::string one_line(const std::string& value, std::size_t limit) {
   std::string out;
@@ -2049,22 +2030,6 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
   shared->home_tile = std::make_unique<HomeTile>(shared->options.home_tile,
                                                  shared->options.http, log);
   shared->home_tile->start();
-
-  if (options.desktop) {
-    // The token is in the fragment/query because the page needs it to read the
-    // API; it stays on loopback and is not logged here. The server is already
-    // listening, so the browser cannot race the bind.
-    const std::string url = "http://127.0.0.1:" + std::to_string(port) +
-                            "/?token=" + url_escape(options.token) +
-                            "&desktop=1";
-    log("desktop: opening http://127.0.0.1:" + std::to_string(port) +
-        "/?desktop=1");
-    if (options.open_url) {
-      options.open_url(url);
-    } else if (!open_desktop_url(url)) {
-      log("desktop: could not start a browser; open the logged URL manually");
-    }
-  }
 
   // Bind the agent's screen to this process. The view reads live state and the
   // actions reuse the same code paths as the browser API, so a press cannot do

@@ -65,7 +65,7 @@ LLAMA_LIBS := \
   $(LLAMA_HOST)/vendor/cpp-httplib/libcpp-httplib.a \
   -lm $(LLAMA_FRAMEWORKS)
 
-LIB_SRC := $(filter-out src/main.cpp src/local_model.cpp,$(wildcard src/*.cpp))
+LIB_SRC := $(filter-out src/main.cpp src/local_model.cpp src/desktop_client.cpp,$(wildcard src/*.cpp))
 LIB_OBJ := $(patsubst src/%.cpp,build/%.o,$(LIB_SRC))
 
 # The in-process model is optional on a host build. The console package always
@@ -88,12 +88,37 @@ CXXFLAGS += $(LOCAL_MODEL_DEFS)
 
 all: build/harness$(EXE)
 
-# Standalone host builds. `desktop-bundle` stages a launcher for the host OS;
-# the harness itself still needs the system curl/OpenSSL libraries.
+# Standalone host builds. `desktop-bundle` builds and stages the native window
+# plus its backend; both still need the system curl/OpenSSL libraries.
 .PHONY: host desktop desktop-bundle
 host: build/harness$(EXE)
 
-desktop-bundle: build/harness$(EXE)
+# Native desktop windows. Each platform uses its own OS toolkit: AppKit on
+# macOS, Win32 on Windows and GTK3 on Linux. No WebView, browser or Electron.
+ifeq ($(WINDOWS),1)
+DESKTOP_GUI_SRC := desktop/windows/main.cpp
+DESKTOP_GUI_FLAGS :=
+DESKTOP_GUI_LIBS := -mwindows -lcomctl32 -lgdi32 -luser32 -lole32
+else ifeq ($(UNAME_S),Linux)
+DESKTOP_GUI_SRC := desktop/linux/main.cpp
+DESKTOP_GUI_FLAGS := $(shell pkg-config --cflags gtk+-3.0)
+DESKTOP_GUI_LIBS := $(shell pkg-config --libs gtk+-3.0)
+else
+DESKTOP_GUI_SRC := desktop/macos/main.mm
+DESKTOP_GUI_FLAGS := -fobjc-arc
+DESKTOP_GUI_LIBS := -framework Cocoa
+endif
+
+build/desktop_client.o: src/desktop_client.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/desktop_gui.o: $(DESKTOP_GUI_SRC) | build
+	$(CXX) $(CXXFLAGS) $(DESKTOP_GUI_FLAGS) -c $< -o $@
+
+build/ps5h-desktop$(EXE): build/desktop_client.o build/desktop_gui.o build/json.o build/net.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(DESKTOP_GUI_LIBS) $(PLATFORM_LIBS)
+
+desktop-bundle: build/harness$(EXE) build/ps5h-desktop$(EXE)
 	python3 tools/build_desktop.py
 
 desktop: desktop-bundle

@@ -1,0 +1,650 @@
+#include "ps5h/desktop_client.h"
+
+#include <windows.h>
+#include <commctrl.h>
+
+#include <atomic>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using ps5h::DesktopClient;
+using ps5h::Json;
+
+constexpr int kSidebarWidth = 218;
+constexpr int kInspectorWidth = 330;
+constexpr int kIdNewSession = 100;
+constexpr int kIdWorkspace = 101;
+constexpr int kIdActivity = 102;
+constexpr int kIdTools = 103;
+constexpr int kIdCompute = 104;
+constexpr int kIdModel = 105;
+constexpr int kIdSend = 106;
+constexpr int kIdRefresh = 107;
+constexpr int kIdPeers = 108;
+constexpr int kIdUse = 109;
+constexpr int kIdStop = 110;
+constexpr int kIdReturn = 111;
+constexpr UINT kPollTimer = 1;
+constexpr UINT kMsgSnapshot = WM_APP + 1;
+constexpr UINT kMsgChatDone = WM_APP + 2;
+constexpr UINT kMsgActionDone = WM_APP + 3;
+
+DesktopClient* g_client = nullptr;
+std::unique_ptr<DesktopClient> g_client_owner;
+HWND g_window = nullptr;
+HWND g_status = nullptr;
+HWND g_transcript = nullptr;
+HWND g_input = nullptr;
+HWND g_send = nullptr;
+HWND g_panel = nullptr;
+HWND g_peers = nullptr;
+HWND g_use = nullptr;
+HWND g_stop = nullptr;
+HWND g_return = nullptr;
+HFONT g_font = nullptr;
+HBRUSH g_background = nullptr;
+HBRUSH g_panel_brush = nullptr;
+WNDPROC g_input_proc = nullptr;
+std::atomic<bool> g_polling{false};
+std::atomic<bool> g_chat_running{false};
+std::atomic<bool> g_closing{false};
+std::atomic<int> g_tab{kIdWorkspace};
+std::vector<std::string> g_peer_names;
+
+enum class Action { NewSession, Refresh, UseSelected, StopCompute };
+
+struct Snapshot {
+  int tab = kIdWorkspace;
+  std::string status;
+  std::string panel;
+  std::string transcript;
+  std::vector<std::string> peer_names;
+  bool show_use = false;
+  bool show_stop = false;
+  bool show_return = false;
+};
+
+struct ChatDone {
+  std::string answer;
+  std::string error;
+};
+
+struct ActionDone {
+  std::string status;
+};
+
+std::string text_of(const Json& value, const std::string& fallback = std::string()) {
+  return value.is_string() ? value.as_string() : fallback;
+}
+
+std::string one_line(std::string value, std::size_t limit) {
+  for (char& c : value) {
+    if (c == '\r' || c == '\n') c = ' ';
+  }
+  if (value.size() > limit) value.resize(limit);
+  return value;
+}
+
+std::string transcript_from(const Json& history) {
+  std::string out;
+  const Json& messages = history["messages"];
+  if (!messages.is_array()) return out;
+  const std::size_t total = messages.items().size();
+  const std::size_t begin = total > 40 ? total - 40 : 0;
+  for (std::size_t i = begin; i < total; ++i) {
+    const Json& message = messages.items()[i];
+    const std::string role = text_of(message["role"]);
+    const std::string content = text_of(message["content"]);
+    if (content.empty() || role == "system") continue;
+    out += role == "user" ? "You\n" : "Harness\n";
+    out += content;
+    out += "\n\n";
+  }
+  if (out.empty()) {
+    out = "Harness workspace\n\nStart a task below. Files and tools stay on this machine.\n";
+  }
+  return out;
+}
+
+std::string render_activity(const Json& state) {
+  std::string out = "Activity\n\n";
+  const Json& events = state["events"];
+  if (!events.is_array() || events.items().empty()) {
+    return out + "No activity yet.";
+  }
+  for (const Json& event : events.items()) {
+    if (event.is_string()) out += "• " + one_line(event.as_string(), 180) + "\n";
+  }
+  return out;
+}
+
+std::string render_tools(const Json& state, const Json& peers) {
+  std::string out = "Tools\n\n";
+  const Json& tools = state["tools"];
+  if (tools.is_array()) {
+    for (const Json& tool : tools.items()) {
+      out += one_line(text_of(tool["name"]), 60) + "\n";
+      out += "  " + one_line(text_of(tool["description"]), 150) + "\n\n";
+    }
+  }
+  out += "Peer sessions\n\n";
+  const Json& peer_list = peers["peers"];
+  if (!peer_list.is_array() || peer_list.items().empty()) {
+    return out + "No peers configured. Add them in the config file.";
+  }
+  for (const Json& peer : peer_list.items()) {
+    out += one_line(text_of(peer["name"]), 60) + "  " + one_line(text_of(peer["origin"]), 120) +
+           "\n  " + one_line(text_of(peer["platform"]), 40) + " · " +
+           one_line(text_of(peer["model"]), 80);
+    if (peer["compute"].as_bool(false)) out += " · compute";
+    const std::string error = text_of(peer["error"]);
+    if (!error.empty()) out += "\n  " + one_line(error, 120);
+    out += "\n\n";
+  }
+  return out;
+}
+
+std::string render_compute(const Json& compute, const Json& peers) {
+  std::string out = "LAN compute\n\n";
+  const bool enabled = compute["enabled"].as_bool(false);
+  out += std::string(enabled ? "Sharing this machine" : "Share this machine's local model") + "\n";
+  out += "Model: " + text_of(compute["model"], "no local model") + "\n";
+  out += "Status: " + std::string(compute["busy"].as_bool(false) ? "busy" : "ready") + "\n";
+  const std::string route = text_of(compute["route"]);
+  out += "Route: " + (route.empty() ? "configured model" : route) + "\n\n";
+  out += "Peer compute\n\n";
+  const Json& peer_list = peers["peers"];
+  bool found = false;
+  if (peer_list.is_array()) {
+    for (const Json& peer : peer_list.items()) {
+      if (!peer["compute"].as_bool(false)) continue;
+      found = true;
+      out += one_line(text_of(peer["name"]), 60) + "\n  " +
+             one_line(text_of(peer["compute_model"], "on-device model"), 100) + "\n\n";
+    }
+  }
+  if (!found) {
+    out += "No peer advertises shared compute yet.\n"
+           "Start the other node with --share-compute and --local-model, then refresh.\n";
+  } else {
+    out += "Select a peer below, then choose Use selected.\n";
+  }
+  out += "\nOnly the model is shared. Files, tools and approvals stay local.";
+  return out;
+}
+
+std::string render_model(const Json& model, const Json& state) {
+  const Json& current = model["current"].is_object() ? model["current"] : state["provider"];
+  std::string out = "Model & provider\n\n";
+  out += "Model\n" + text_of(current["model"], "unknown") + "\n\n";
+  out += "Base URL\n" + text_of(current["base_url"], "unknown") + "\n\n";
+  out += "Mode\n" + text_of(state["mode"], "full") + "\n\n";
+  const std::string peer = text_of(current["compute_peer"]);
+  if (!peer.empty()) {
+    out += "This session uses peer compute from " + peer + ".\n\n";
+    out += "Files and tools stay on this machine.\n";
+  } else {
+    out += "This session uses its configured provider.\n";
+  }
+  return out;
+}
+
+std::string status_text(const Json& state, const Json& peers) {
+  std::string status = "Model: " + text_of(state["model"], "not configured") +
+                       "   |   Mode: " + text_of(state["mode"], "full");
+  if (peers["peers"].is_array()) {
+    status += "   |   Peers: " + std::to_string(peers["peers"].items().size());
+  }
+  return status;
+}
+
+void set_font(HWND control) {
+  if (control != nullptr && g_font != nullptr) SendMessageA(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+}
+
+void append_transcript(const std::string& text) {
+  if (g_transcript == nullptr) return;
+  const int length = GetWindowTextLengthA(g_transcript);
+  SendMessageA(g_transcript, EM_SETSEL, length, length);
+  SendMessageA(g_transcript, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(text.c_str()));
+  SendMessageA(g_transcript, EM_SCROLLCARET, 0, 0);
+}
+
+void post_snapshot(std::unique_ptr<Snapshot> snapshot) {
+  if (g_closing.load() || g_window == nullptr) return;
+  PostMessageA(g_window, kMsgSnapshot, 0, reinterpret_cast<LPARAM>(snapshot.release()));
+}
+
+void poll_state() {
+  if (g_polling.exchange(true)) return;
+  const int tab = g_tab.load();
+  std::thread([tab] {
+    auto snapshot = std::make_unique<Snapshot>();
+    snapshot->tab = tab;
+    std::string error;
+    const Json state = g_client->state(&error);
+    const Json peers = g_client->peers(&error);
+    const Json compute = g_client->compute(&error);
+    const Json model = g_client->model(&error);
+    if (!error.empty() && state.is_null()) {
+      snapshot->status = "Backend error: " + error;
+      snapshot->panel = error;
+      snapshot->transcript = "Harness workspace\n\n" + error;
+      post_snapshot(std::move(snapshot));
+      g_polling.store(false);
+      return;
+    }
+          snapshot->status = g_chat_running.load() ? "Harness is working..."
+                                                : status_text(state, peers);
+    snapshot->transcript = transcript_from(g_client->get("/api/history", &error));
+    if (tab == kIdActivity) snapshot->panel = render_activity(state);
+    else if (tab == kIdTools) snapshot->panel = render_tools(state, peers);
+    else if (tab == kIdCompute) snapshot->panel = render_compute(compute, peers);
+    else if (tab == kIdModel) snapshot->panel = render_model(model, state);
+    else snapshot->panel = "Workspace\n\nUse the sidebar to inspect activity, tools, peers, compute or the model.";
+    if (tab == kIdTools || tab == kIdCompute) {
+      const Json& list = peers["peers"];
+      if (list.is_array()) {
+        for (const Json& peer : list.items()) {
+          if (tab == kIdCompute && !peer["compute"].as_bool(false)) continue;
+          snapshot->peer_names.push_back(text_of(peer["name"]));
+        }
+      }
+    }
+    snapshot->show_use = tab == kIdCompute && !snapshot->peer_names.empty();
+    snapshot->show_stop = tab == kIdCompute && !text_of(compute["route"]).empty();
+    snapshot->show_return = tab == kIdModel && !text_of(model["current"]["compute_peer"]).empty();
+    post_snapshot(std::move(snapshot));
+    g_polling.store(false);
+  }).detach();
+}
+
+void start_action(Action action) {
+  std::string selected_peer;
+  if (action == Action::UseSelected) {
+    const int selected = static_cast<int>(SendMessageA(g_peers, LB_GETCURSEL, 0, 0));
+    if (selected < 0 || static_cast<std::size_t>(selected) >= g_peer_names.size()) {
+      SetWindowTextA(g_status, "Select a peer first");
+      return;
+    }
+    selected_peer = g_peer_names[static_cast<std::size_t>(selected)];
+  }
+  std::thread([action, selected_peer] {
+    std::string status;
+    std::string error;
+    if (action == Action::NewSession) {
+      g_client->reset(&error);
+      status = error.empty() ? "New session" : "New session failed: " + error;
+    } else if (action == Action::UseSelected) {
+      g_client->use_compute(selected_peer, &error);
+      status = error.empty() ? "Using peer compute" : "Compute switch failed: " + error;
+    } else if (action == Action::StopCompute) {
+      g_client->stop_compute(&error);
+      status = error.empty() ? "Returned to the configured model" : "Stop failed: " + error;
+    } else {
+      status = "Refreshed";
+    }
+    auto done = std::make_unique<ActionDone>();
+    done->status = status;
+    if (!g_closing.load() && g_window != nullptr) {
+      PostMessageA(g_window, kMsgActionDone, 0, reinterpret_cast<LPARAM>(done.release()));
+    }
+  }).detach();
+}
+
+void start_chat() {
+  if (g_chat_running.exchange(true)) return;
+  const int length = GetWindowTextLengthA(g_input);
+  if (length <= 0) {
+    g_chat_running.store(false);
+    return;
+  }
+  std::string message(static_cast<std::size_t>(length) + 1, '\0');
+  GetWindowTextA(g_input, message.data(), length + 1);
+  message.resize(static_cast<std::size_t>(length));
+  SetWindowTextA(g_input, "");
+  append_transcript("You\n" + message + "\n\n");
+  EnableWindow(g_send, FALSE);
+  SetWindowTextA(g_status, "Harness is working...");
+  std::thread([message] {
+    auto done = std::make_unique<ChatDone>();
+    const Json result = g_client->chat(message, &done->error);
+    if (done->error.empty()) done->answer = text_of(result["answer"], "(no answer)");
+    if (!g_closing.load() && g_window != nullptr) {
+      PostMessageA(g_window, kMsgChatDone, 0, reinterpret_cast<LPARAM>(done.release()));
+    }
+  }).detach();
+}
+
+void select_tab(int tab) {
+  g_tab.store(tab);
+  g_peer_names.clear();
+  poll_state();
+}
+
+LRESULT CALLBACK input_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_KEYDOWN && wparam == VK_RETURN) {
+    PostMessageA(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(kIdSend, BN_CLICKED), 0);
+    return 0;
+  }
+  return CallWindowProcA(g_input_proc, hwnd, message, wparam, lparam);
+}
+
+void layout(HWND hwnd) {
+  RECT client{};
+  GetClientRect(hwnd, &client);
+  const int width = client.right - client.left;
+  const int height = client.bottom - client.top;
+  const int sidebar = kSidebarWidth;
+  const int inspector = kInspectorWidth;
+  const int center_width = width - sidebar - inspector;
+  if (center_width < 320 || height < 400) return;
+
+  int y = 18;
+  MoveWindow(GetDlgItem(hwnd, 2000), 18, y, sidebar - 36, 24, TRUE);
+  y += 38;
+  MoveWindow(GetDlgItem(hwnd, kIdNewSession), 14, y, sidebar - 28, 34, TRUE);
+  y += 48;
+  for (int id : {kIdWorkspace, kIdActivity, kIdTools, kIdCompute, kIdModel}) {
+    MoveWindow(GetDlgItem(hwnd, id), 14, y, sidebar - 28, 34, TRUE);
+    y += 38;
+  }
+
+  const int left = sidebar + 22;
+  const int right = width - inspector - 22;
+  MoveWindow(g_status, left, 18, right - left, 24, TRUE);
+  const int input_height = 40;
+  const int send_width = 88;
+  MoveWindow(g_transcript, left, 52, right - left, height - 52 - input_height - 22, TRUE);
+  MoveWindow(g_input, left, height - input_height - 14, right - left - send_width - 10, input_height, TRUE);
+  MoveWindow(g_send, right - send_width, height - input_height - 14, send_width, input_height, TRUE);
+
+  const int panel_left = width - inspector + 14;
+  const int panel_width = inspector - 28;
+  MoveWindow(GetDlgItem(hwnd, 2001), panel_left, 18, panel_width - 72, 24, TRUE);
+  MoveWindow(GetDlgItem(hwnd, kIdRefresh), panel_left + panel_width - 68, 14, 68, 28, TRUE);
+  MoveWindow(g_panel, panel_left, 48, panel_width, height - 108, TRUE);
+  MoveWindow(g_peers, panel_left, height - 118, panel_width, 64, TRUE);
+  const int button_y = height - 48;
+  MoveWindow(g_use, panel_left, button_y, 100, 30, TRUE);
+  MoveWindow(g_stop, panel_left + 106, button_y, 90, 30, TRUE);
+  MoveWindow(g_return, panel_left + 202, button_y, 100, 30, TRUE);
+}
+
+void show_compute_controls(const Snapshot& snapshot) {
+  ShowWindow(g_peers, snapshot.tab == kIdTools || snapshot.tab == kIdCompute ? SW_SHOW : SW_HIDE);
+  ShowWindow(g_use, snapshot.show_use ? SW_SHOW : SW_HIDE);
+  ShowWindow(g_stop, snapshot.show_stop ? SW_SHOW : SW_HIDE);
+  ShowWindow(g_return, snapshot.show_return ? SW_SHOW : SW_HIDE);
+  if (!snapshot.show_use) ShowWindow(g_use, SW_HIDE);
+}
+
+LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  switch (message) {
+    case WM_CREATE: {
+      g_window = hwnd;
+      g_font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+      g_background = CreateSolidBrush(RGB(7, 11, 18));
+      g_panel_brush = CreateSolidBrush(RGB(11, 17, 28));
+
+      auto make = [&](const char* type, const char* text, DWORD style, DWORD exstyle, int id) {
+        HWND control = CreateWindowExA(
+            exstyle, type, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleA(nullptr), nullptr);
+        set_font(control);
+        return control;
+      };
+      make("STATIC", "PS5 HARNESS", SS_LEFT, 0, 2000);
+      make("STATIC", "Workspace", SS_LEFT, 0, 2001);
+      auto button = [&](const char* label, int id) {
+        return make("BUTTON", label, BS_PUSHBUTTON, 0, id);
+      };
+      button("+ New session", kIdNewSession);
+      button("Workspace", kIdWorkspace);
+      button("Activity", kIdActivity);
+      button("Tools", kIdTools);
+      button("Compute", kIdCompute);
+      button("Model", kIdModel);
+      button("Refresh", kIdRefresh);
+      button("Use selected", kIdUse);
+      button("Stop", kIdStop);
+      button("Return to provider", kIdReturn);
+      g_status = make("STATIC", "Starting native desktop...", SS_LEFT, 0, 2002);
+      g_transcript = make("EDIT", "",
+                          WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                          WS_EX_CLIENTEDGE, 2003);
+      g_input = make("EDIT", "", ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 2004);
+      g_send = make("BUTTON", "Send", BS_DEFPUSHBUTTON, 0, kIdSend);
+      g_panel = make("EDIT", "", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                     WS_EX_CLIENTEDGE, 2005);
+      g_peers = make("LISTBOX", "", WS_VSCROLL | LBS_NOTIFY, WS_EX_CLIENTEDGE, kIdPeers);
+      g_input_proc = reinterpret_cast<WNDPROC>(
+          SetWindowLongPtrA(g_input, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(input_proc)));
+      SetTimer(hwnd, kPollTimer, 2000, nullptr);
+      layout(hwnd);
+      ShowWindow(g_peers, SW_HIDE);
+      ShowWindow(g_use, SW_HIDE);
+      ShowWindow(g_stop, SW_HIDE);
+      ShowWindow(g_return, SW_HIDE);
+      poll_state();
+      return 0;
+    }
+    case WM_SIZE:
+      layout(hwnd);
+      return 0;
+    case WM_TIMER:
+      if (wparam == kPollTimer) poll_state();
+      return 0;
+    case WM_COMMAND: {
+      const int id = LOWORD(wparam);
+      if (id == kIdSend) start_chat();
+      else if (id == kIdNewSession) start_action(Action::NewSession);
+      else if (id == kIdRefresh) poll_state();
+      else if (id == kIdWorkspace) select_tab(kIdWorkspace);
+      else if (id == kIdActivity) select_tab(kIdActivity);
+      else if (id == kIdTools) select_tab(kIdTools);
+      else if (id == kIdCompute) select_tab(kIdCompute);
+      else if (id == kIdModel) select_tab(kIdModel);
+      else if (id == kIdUse) start_action(Action::UseSelected);
+      else if (id == kIdStop || id == kIdReturn) start_action(Action::StopCompute);
+      return 0;
+    }
+    case kMsgSnapshot: {
+      std::unique_ptr<Snapshot> snapshot(reinterpret_cast<Snapshot*>(lparam));
+      if (!snapshot || snapshot->tab != g_tab.load()) return 0;
+      if (!snapshot->status.empty()) SetWindowTextA(g_status, snapshot->status.c_str());
+      if (!snapshot->transcript.empty() && !g_chat_running.load()) {
+        const int current = GetWindowTextLengthA(g_transcript);
+        std::string existing(static_cast<std::size_t>(current) + 1, '\0');
+        GetWindowTextA(g_transcript, existing.data(), current + 1);
+        existing.resize(static_cast<std::size_t>(current));
+        if (existing != snapshot->transcript) {
+          SetWindowTextA(g_transcript, snapshot->transcript.c_str());
+          SendMessageA(g_transcript, EM_SETSEL, current, current);
+          SendMessageA(g_transcript, EM_SCROLLCARET, 0, 0);
+        }
+      }
+      if (!snapshot->panel.empty()) {
+        const int current = GetWindowTextLengthA(g_panel);
+        std::string existing(static_cast<std::size_t>(current) + 1, '\0');
+        GetWindowTextA(g_panel, existing.data(), current + 1);
+        existing.resize(static_cast<std::size_t>(current));
+        if (existing != snapshot->panel) SetWindowTextA(g_panel, snapshot->panel.c_str());
+      }
+      int selected = static_cast<int>(SendMessageA(g_peers, LB_GETCURSEL, 0, 0));
+      std::string selected_name;
+      if (selected >= 0 && static_cast<std::size_t>(selected) < g_peer_names.size()) {
+        selected_name = g_peer_names[static_cast<std::size_t>(selected)];
+      }
+      SendMessageA(g_peers, LB_RESETCONTENT, 0, 0);
+      g_peer_names = snapshot->peer_names;
+      for (std::size_t i = 0; i < g_peer_names.size(); ++i) {
+        SendMessageA(g_peers, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(g_peer_names[i].c_str()));
+        if (g_peer_names[i] == selected_name) {
+          SendMessageA(g_peers, LB_SETCURSEL, static_cast<WPARAM>(i), 0);
+        }
+      }
+      show_compute_controls(*snapshot);
+      return 0;
+    }
+    case kMsgChatDone: {
+      std::unique_ptr<ChatDone> done(reinterpret_cast<ChatDone*>(lparam));
+      g_chat_running.store(false);
+      EnableWindow(g_send, TRUE);
+      if (!done) return 0;
+      append_transcript(done->error.empty() ? "Harness\n" + done->answer + "\n\n"
+                                           : "Error\n" + done->error + "\n\n");
+      SetWindowTextA(g_status, done->error.empty() ? "Ready" : "Turn failed");
+      poll_state();
+      return 0;
+    }
+    case kMsgActionDone: {
+      std::unique_ptr<ActionDone> done(reinterpret_cast<ActionDone*>(lparam));
+      if (done) SetWindowTextA(g_status, done->status.c_str());
+      poll_state();
+      return 0;
+    }
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+      HDC device = reinterpret_cast<HDC>(wparam);
+      SetTextColor(device, RGB(225, 235, 247));
+      SetBkColor(device, message == WM_CTLCOLORSTATIC ? RGB(11, 17, 28) : RGB(7, 11, 18));
+      return reinterpret_cast<LRESULT>(g_panel_brush);
+    }
+    case WM_ERASEBKGND: {
+      RECT rect{};
+      GetClientRect(hwnd, &rect);
+      FillRect(reinterpret_cast<HDC>(wparam), &rect, g_background);
+      return 1;
+    }
+    case WM_CLOSE:
+      g_closing.store(true);
+      KillTimer(hwnd, kPollTimer);
+      if (g_client != nullptr) g_client->shutdown();
+      DestroyWindow(hwnd);
+      return 0;
+    case WM_DESTROY:
+      PostQuitMessage(0);
+      return 0;
+    default:
+      return DefWindowProcA(hwnd, message, wparam, lparam);
+  }
+}
+
+std::vector<std::string> parse_command_line(const std::string& line) {
+  std::vector<std::string> args;
+  std::string current;
+  bool quoted = false;
+  for (std::size_t i = 0; i < line.size(); ++i) {
+    const char c = line[i];
+    if (c == '"') {
+      quoted = !quoted;
+    } else if (!quoted && (c == ' ' || c == '\t')) {
+      if (!current.empty()) {
+        args.push_back(current);
+        current.clear();
+      }
+    } else {
+      current.push_back(c);
+    }
+  }
+  if (!current.empty()) args.push_back(current);
+  return args;
+}
+
+}  // namespace
+
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR command_line, int) {
+  std::vector<std::string> args = parse_command_line(command_line == nullptr ? "" : command_line);
+  bool smoke = false;
+  std::vector<std::string> backend_args;
+  for (const std::string& arg : args) {
+    if (arg == "--smoke") smoke = true;
+    else backend_args.push_back(arg);
+  }
+
+  g_client_owner = std::make_unique<DesktopClient>();
+  g_client = g_client_owner.get();
+  DesktopClient& client = *g_client;
+  std::string error;
+  if (!client.launch(backend_args, &error)) {
+    std::printf("desktop error: %s\n", error.c_str());
+    if (!smoke) MessageBoxA(nullptr, error.c_str(), "PS5 Harness", MB_ICONERROR | MB_OK);
+    return 1;
+  }
+
+  if (smoke) {
+    const Json state = client.state(&error);
+    const Json node = client.get("/api/node", &error);
+    std::printf("desktop smoke: ok node=%s model=%s\n",
+                text_of(node["node"], "desktop").c_str(),
+                text_of(state["model"], "unknown").c_str());
+    OutputDebugStringA("desktop smoke: ok\n");
+    client.shutdown();
+    return error.empty() ? 0 : 1;
+  }
+
+  INITCOMMONCONTROLSEX controls{};
+  controls.dwSize = sizeof controls;
+  controls.dwICC = ICC_STANDARD_CLASSES;
+  InitCommonControlsEx(&controls);
+
+  WNDCLASSEXA window_class{};
+  window_class.cbSize = sizeof window_class;
+  window_class.lpfnWndProc = window_proc;
+  window_class.hInstance = instance;
+  window_class.hCursor = LoadCursorA(nullptr, IDC_ARROW);
+  window_class.hbrBackground = nullptr;
+  window_class.lpszClassName = "PS5HarnessNativeWindow";
+  if (RegisterClassExA(&window_class) == 0) {
+    client.shutdown();
+    return 1;
+  }
+
+  HWND window = CreateWindowExA(
+      0, window_class.lpszClassName, "PS5 Harness",
+      WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
+      nullptr, nullptr, instance, nullptr);
+  if (window == nullptr) {
+    client.shutdown();
+    return 1;
+  }
+
+  // Ask DWM for a dark title bar on Windows 10/11. Failure is harmless on older
+  // Windows and keeps the native system frame.
+  if (HMODULE dwm = LoadLibraryA("dwmapi.dll")) {
+    using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    auto set_attribute = reinterpret_cast<SetAttribute>(
+        reinterpret_cast<void*>(GetProcAddress(dwm, "DwmSetWindowAttribute")));
+    if (set_attribute != nullptr) {
+      BOOL dark = TRUE;
+      if (FAILED(set_attribute(window, 20, &dark, sizeof dark))) {
+        set_attribute(window, 19, &dark, sizeof dark);
+      }
+    }
+    FreeLibrary(dwm);
+  }
+
+  ShowWindow(window, SW_SHOW);
+  UpdateWindow(window);
+  MSG message{};
+  while (GetMessageA(&message, nullptr, 0, 0) > 0) {
+    TranslateMessage(&message);
+    DispatchMessageA(&message);
+  }
+
+  g_closing.store(true);
+  client.shutdown();
+  // Detached HTTP workers may still be returning. Keep the client storage
+  // until process exit instead of destroying it under their feet.
+  g_client_owner.release();
+  DeleteObject(g_background);
+  DeleteObject(g_panel_brush);
+  return static_cast<int>(message.wParam);
+}

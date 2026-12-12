@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Stage a double-clickable PS5 Harness folder for the host OS.
+"""Stage a double-clickable native PS5 Harness for the host OS.
 
-The harness itself is a single executable. This script only adds a launcher
-that starts it with --desktop, plus the small metadata each desktop expects.
-It does not bundle Homebrew, MSYS2 or system libraries.
+The bundle contains the native window executable and the harness backend it
+starts. There is no browser launcher, WebView or Electron runtime.
+
+- macOS: PS5 Harness.app, AppKit
+- Windows: PS5 Harness folder, Win32
+- Linux: ps5-harness folder, GTK3
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 import shutil
 import stat
@@ -31,26 +33,31 @@ def host_platform() -> str:
     raise SystemExit(f"unsupported host platform: {sys.platform}")
 
 
-def find_binary(explicit: Optional[str]) -> Path:
+def _find(explicit: Optional[str], names: list[str], label: str) -> Path:
     if explicit:
         path = Path(explicit).expanduser().resolve()
         if path.is_file():
             return path
-        raise SystemExit(f"harness binary not found: {path}")
-    if sys.platform.startswith("win"):
-        candidates = ["build/harness.exe", "build/ps5-harness.exe",
-                      "build/harness", "build/ps5-harness"]
-    else:
-        candidates = ["build/harness", "build/ps5-harness",
-                      "build/harness.exe", "build/ps5-harness.exe"]
-    for relative in candidates:
+        raise SystemExit(f"{label} not found: {path}")
+    for relative in names:
         path = REPO_ROOT / relative
         if path.is_file():
             return path
     raise SystemExit(
-        "harness binary not found. Build it first with `make host` "
-        "(expected build/harness or build/harness.exe)."
+        f"{label} not found. Build it first with `make host` and "
+        "`make build/ps5h-desktop`."
     )
+
+
+def find_backend(explicit: Optional[str]) -> Path:
+    names = ["build/harness.exe", "build/harness", "build/ps5-harness.exe",
+             "build/ps5-harness"]
+    return _find(explicit, names, "harness backend")
+
+
+def find_gui(explicit: Optional[str]) -> Path:
+    names = ["build/ps5h-desktop.exe", "build/ps5h-desktop"]
+    return _find(explicit, names, "native desktop executable")
 
 
 def copy_binary(source: Path, destination: Path) -> None:
@@ -67,7 +74,7 @@ def write_text(path: Path, text: str, executable: bool = False) -> None:
         path.chmod(0o755)
 
 
-def stage_macos(binary: Path, output: Path) -> Path:
+def stage_macos(backend: Path, gui: Path, output: Path) -> Path:
     app = output / "PS5 Harness.app"
     if app.exists():
         shutil.rmtree(app)
@@ -77,22 +84,9 @@ def stage_macos(binary: Path, output: Path) -> Path:
     macos.mkdir(parents=True, exist_ok=True)
     resources.mkdir(parents=True, exist_ok=True)
 
-    copy_binary(binary, macos / "ps5-harness")
-    launcher = macos / "PS5Harness"
-    write_text(
-        launcher,
-        "#!/bin/sh\n"
-        "# Start the harness in desktop mode. All arguments go to the harness.\n"
-        "set -eu\n"
-        'HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
-        'if [ ! -x "$HERE/ps5-harness" ]; then\n'
-        '  echo "PS5 Harness: the harness binary is missing from the app bundle." >&2\n'
-        '  echo "Rebuild the bundle with: python3 tools/build_desktop.py" >&2\n'
-        "  exit 1\n"
-        "fi\n"
-        'exec "$HERE/ps5-harness" --desktop "$@"\n',
-        executable=True,
-    )
+    copy_binary(gui, macos / "PS5Harness")
+    copy_binary(backend, macos / "ps5-harness")
+
     version = "0.1.0"
     version_file = REPO_ROOT / "VERSION"
     if version_file.is_file():
@@ -127,8 +121,6 @@ def stage_macos(binary: Path, output: Path) -> Path:
   <string>11.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
-  <key>NSPrincipalClass</key>
-  <string>NSApplication</string>
 </dict>
 </plist>
 """,
@@ -137,63 +129,45 @@ def stage_macos(binary: Path, output: Path) -> Path:
     return app
 
 
-def stage_windows(binary: Path, output: Path) -> Path:
+def stage_windows(backend: Path, gui: Path, output: Path) -> Path:
     folder = output / "PS5 Harness"
     if folder.exists():
         shutil.rmtree(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    destination = folder / "ps5-harness.exe"
-    shutil.copy2(binary, destination)
-    write_text(
-        folder / "Launch.cmd",
-        "@echo off\r\n"
-        "setlocal\r\n"
-        'set "HERE=%~dp0"\r\n'
-        'if not exist "%HERE%ps5-harness.exe" (\r\n'
-        "  echo PS5 Harness: the harness binary is missing from this folder.\r\n"
-        "  echo Rebuild it from the repo with: python tools\\build_desktop.py\r\n"
-        "  pause\r\n"
-        "  exit /b 1\r\n"
-        ")\r\n"
-        '"%HERE%ps5-harness.exe" --desktop %*\r\n'
-        "if errorlevel 1 pause\r\n",
-    )
+    copy_binary(gui, folder / "PS5 Harness.exe")
+    copy_binary(backend, folder / "ps5-harness.exe")
     write_text(
         folder / "README.txt",
         "PS5 Harness for Windows\r\n"
         "========================\r\n"
         "\r\n"
-        "Double-click Launch.cmd. It starts the local workspace in a browser\r\n"
-        "app window and passes any extra arguments to ps5-harness.exe.\r\n"
+        "Double-click PS5 Harness.exe. It opens the native Win32 workspace and\r\n"
+        "starts the local harness backend beside it.\r\n"
         "\r\n"
-        "This folder contains only the harness executable. It still needs the\r\n"
-        "same system DLLs as the host build, normally libcurl and OpenSSL from\r\n"
-        "MSYS2 MinGW-w64. Keep their bin directory on PATH.\r\n"
+        "This is a native application. It does not use a browser, WebView or\r\n"
+        "Electron. Pass extra harness options to PS5 Harness.exe on the command\r\n"
+        "line if needed.\r\n"
         "\r\n"
+        "It still needs the MinGW-w64 runtime and the curl/OpenSSL DLLs on PATH.\r\n"
         "No PlayStation 5 is required.\r\n",
     )
     return folder
 
 
-def stage_linux(binary: Path, output: Path) -> Path:
+def stage_linux(backend: Path, gui: Path, output: Path) -> Path:
     folder = output / "ps5-harness"
     if folder.exists():
         shutil.rmtree(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    destination = folder / "ps5-harness"
-    copy_binary(binary, destination)
-    launcher = folder / "launch.sh"
+    copy_binary(gui, folder / "ps5-harness-desktop")
+    copy_binary(backend, folder / "ps5-harness")
     write_text(
-        launcher,
+        folder / "launch.sh",
         "#!/bin/sh\n"
-        "# Start the harness in desktop mode. All arguments go to the harness.\n"
+        "# Start the native GTK3 workspace. All arguments go to the desktop app.\n"
         "set -eu\n"
         'HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
-        'if [ ! -x "$HERE/ps5-harness" ]; then\n'
-        '  echo "PS5 Harness: the harness binary is missing from this folder." >&2\n'
-        "  exit 1\n"
-        "fi\n"
-        'exec "$HERE/ps5-harness" --desktop "$@"\n',
+        'exec "$HERE/ps5-harness-desktop" "$@"\n',
         executable=True,
     )
     write_text(
@@ -202,7 +176,7 @@ def stage_linux(binary: Path, output: Path) -> Path:
         "Type=Application\n"
         "Version=1.0\n"
         "Name=PS5 Harness\n"
-        "Comment=Local agent workspace and LAN compute mesh\n"
+        "Comment=Native agent workspace and LAN compute mesh\n"
         "Terminal=false\n"
         "Categories=Development;Utility;\n"
         "StartupNotify=true\n"
@@ -215,12 +189,10 @@ def stage_linux(binary: Path, output: Path) -> Path:
         "=====================\n"
         "\n"
         "Run ./launch.sh, or open ps5-harness.desktop from your file manager.\n"
-        "Mark the desktop file as trusted if your desktop asks.\n"
+        "The window is GTK3; it does not use a browser, WebView or Electron.\n"
+        "The harness backend runs in the background and stops with the window.\n"
         "\n"
-        "This folder contains only the harness executable. It still needs the\n"
-        "same system libraries as the host build, normally libcurl and OpenSSL\n"
-        "(for example libcurl4 and libssl3).\n"
-        "\n"
+        "The system needs GTK3, libcurl and OpenSSL runtime packages.\n"
         "No PlayStation 5 is required.\n",
     )
     return folder
@@ -228,14 +200,10 @@ def stage_linux(binary: Path, output: Path) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", help="harness backend executable")
+    parser.add_argument("--gui", help="native desktop executable")
     parser.add_argument(
-        "--binary",
-        help="harness executable to stage (default: build/harness or build/harness.exe)",
-    )
-    parser.add_argument(
-        "--output",
-        default=str(DEFAULT_OUTPUT),
-        help=f"staging directory (default: {DEFAULT_OUTPUT})",
+        "--output", default=str(DEFAULT_OUTPUT), help="staging directory"
     )
     parser.add_argument(
         "--platform",
@@ -245,22 +213,22 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    binary = find_binary(args.binary)
+    backend = find_backend(args.backend)
+    gui = find_gui(args.gui)
     output = Path(args.output).expanduser().resolve()
     if output.exists() and not output.is_dir():
         raise SystemExit(f"output path is not a directory: {output}")
     output.mkdir(parents=True, exist_ok=True)
 
     if args.platform == "macos":
-        bundle = stage_macos(binary, output)
-        detail = "drag it to Applications or double-click it"
+        bundle = stage_macos(backend, gui, output)
+        detail = "double-click it"
     elif args.platform == "windows":
-        bundle = stage_windows(binary, output)
-        detail = "double-click Launch.cmd"
+        bundle = stage_windows(backend, gui, output)
+        detail = "double-click PS5 Harness.exe"
     else:
-        bundle = stage_linux(binary, output)
+        bundle = stage_linux(backend, gui, output)
         detail = "run launch.sh or open ps5-harness.desktop"
-
     print(f"staged: {bundle}")
     print(f"start:  {detail}")
     return 0

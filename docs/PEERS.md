@@ -152,7 +152,7 @@ Inside a chat, the model can call the same tools. Ask it to "list the peer
 sessions, then ask the console session how many files are in /data/homebrew".
 The model calls `peer_list` and then `peer_ask`.
 
-In the browser workspace, open **Tools**. The **Peer sessions** section shows
+In the native desktop app, open **Tools**. The **Peer sessions** section shows
 each peer, its platform, model and state. **Check now** probes every peer.
 
 ## Find nodes with a broadcast

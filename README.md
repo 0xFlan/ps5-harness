@@ -116,10 +116,11 @@ technical terms on first use.
   their order.
 - **Run a mission.** A mission is a bounded JSON sequence of single-agent steps
   or swarms. It stops at the first failed step.
-- **Use the browser workspace.** The harness serves a token-protected page with
-  a chat transcript, live activity, a tool catalogue, a model picker, and
-  session history. The page loads no content delivery network, web font, or
-  other external file.
+- **Use a native desktop app.** macOS uses AppKit, Windows uses Win32, and
+  Linux uses GTK3. The window has chat, live activity, tools, peers, compute and
+  model sections, and starts the local harness backend. The PS5 console keeps
+  its token-protected browser workspace; the desktop app does not open or embed
+  it.
 
 ## Terms used in this README
 
@@ -158,6 +159,8 @@ Requirements:
 - A C++20 compiler and `make`.
 - libcurl and OpenSSL development files.
 - A POSIX shell (the MSYS2 MINGW64 shell on Windows).
+- For the native window: Xcode Command Line Tools on macOS, Win32 support in
+  MinGW-w64 on Windows, or GTK3 development files on Linux.
 
 Build and test:
 
@@ -168,7 +171,7 @@ it.
 
 ```bash
 make                  # build/harness
-make desktop-bundle   # stage build/desktop/ for this host
+make desktop-bundle   # build and stage the native desktop app for this host
 make test             # run the host test suite
 make fuzz-run         # sanitizer fuzz runs, 20,000 iterations each
 make sanitize-test    # sanitizer runs for recon and mission tests
@@ -177,7 +180,16 @@ make tools            # list built-in and manifest tools
 ./build/harness --resources
 ```
 
-Start the workspace:
+Start the native workspace:
+
+```bash
+make desktop-bundle
+# macOS:   open "build/desktop/PS5 Harness.app"
+# Windows: run "build\desktop\PS5 Harness\PS5 Harness.exe"
+# Linux:   run build/desktop/ps5-harness/launch.sh
+```
+
+For the PS5 console or a remote browser client, start the token-protected page:
 
 ```bash
 ./build/harness --config config.example.json --serve 8787
@@ -203,31 +215,34 @@ Useful flags:
 | `--skills <dir>` | Sets the skills directory. |
 | `--ui-shot` | Prints one console-driver frame and exits. |
 | `--ui-flow <file>` | Runs a bounded console-driver flow file and exits. |
-| `--desktop` | Starts on a free port and opens the desktop workspace in an app window. |
+| `--desktop` | Uses the stable desktop workspace root. The native app starts the backend this way. |
 | `--share-compute` | Offers this node's on-device model to authenticated peers. Needs `--local-model`. |
 | `--compute-peer <name>` | Routes this node's model calls through a configured peer's shared model. |
 
 ## Desktop app for macOS, Windows and Linux
 
-The host harness is a standalone desktop program: it needs no PS5, console
-assets or second app. `make desktop-bundle` stages a launcher for the host OS
-under `build/desktop/`: a macOS `.app`, a Windows `Launch.cmd`, or a Linux
-`launch.sh` and `.desktop` file. Each launcher starts the same binary with
-`--desktop`.
+The host harness has a real native desktop app: it needs no PS5, console assets
+or second app. Run `make desktop-bundle` to build the window and stage it under
+`build/desktop/`:
 
-`--desktop` uses a stable workspace at `$HOME/.ps5h/workspace` (or the Windows
-profile equivalent) when no roots are configured, chooses a free port, and
-opens the existing workspace with `?desktop=1`. In that mode the layout is
-mouse-and-keyboard first: the controller hints and on-screen keyboard are
-hidden, hit targets are larger, and Ctrl/Cmd+1..4 switch the inspector panels.
-The full harness is still present: tools, skills, missions, peers, local model,
-sessions and the same path and URL policy.
+- macOS: `PS5 Harness.app`, built with AppKit.
+- Windows: `PS5 Harness\`, built with Win32.
+- Linux: `ps5-harness/`, built with GTK3.
 
-The app window is the installed Chrome, Edge or Chromium browser in `--app`
-mode, with the default browser as a fallback. The binary remains dynamically
-linked to system curl/OpenSSL, and the local model needs the pinned llama.cpp
-archives at build time. See [`docs/DESKTOP.md`](docs/DESKTOP.md) for packaging,
-first-run and platform limits.
+The desktop app does not use a browser, WebView, HTML or Electron. It starts a
+local `ps5-harness` backend and talks to the harness JSON API. The full harness
+is still present: tools, skills, missions, peers, local model, sessions and the
+same path and URL policy.
+
+The backend defaults to a workspace at `$HOME/.ps5h/workspace` (or the Windows
+profile equivalent) when no roots are configured. The native window has
+Workspace, Activity, Tools, Compute and Model sections, with mouse and keyboard
+controls.
+
+The binaries remain dynamically linked to system curl/OpenSSL, and the local
+model needs the pinned llama.cpp archives at build time. See
+[`docs/DESKTOP.md`](docs/DESKTOP.md) for packaging, first-run and platform
+limits.
 
 ## Run the model on the console (no key)
 
@@ -1078,9 +1093,11 @@ a console performance result. The pass removed the temporary key file.
   runtime is not built for Windows, so a Windows node cannot serve local model
   compute, but it can use a peer's shared compute. Rest-mode resume is
   POSIX-only.
-- The desktop app is a launcher around the browser workspace, not a native GUI
-  toolkit. It is unsigned, dynamically linked to system curl/OpenSSL, and does
-  not bundle a model or a browser. See [`docs/DESKTOP.md`](docs/DESKTOP.md).
+- The desktop window is native: AppKit on macOS, Win32 on Windows and GTK3 on
+  Linux. It is unsigned, dynamically linked to system curl/OpenSSL, and does
+  not bundle a model. The browser workspace remains the PS5 console surface;
+  the desktop app does not open or embed it. See
+  [`docs/DESKTOP.md`](docs/DESKTOP.md).
 - The console validation covers one direct model turn and a runtime switch, not
   a full console swarm. Run your own bounded mission before relying on swarm
   performance on the console.
@@ -1101,7 +1118,7 @@ a console performance result. The pass removed the temporary key file.
   build inputs, console measurements, and limits.
 - [`docs/PEERS.md`](docs/PEERS.md) — sessions on other machines: config, flags,
   API, tools, security rules and limits.
-- [`docs/DESKTOP.md`](docs/DESKTOP.md) — standalone launchers, desktop workspace,
+- [`docs/DESKTOP.md`](docs/DESKTOP.md) — native desktop apps, desktop workspace,
   local workspace roots, LAN compute setup and packaging limits.
 - [`docs/RELEASE.md`](docs/RELEASE.md) — release contents and verification.
 - [`platform/ps5/BUILD.md`](platform/ps5/BUILD.md) — payload SDK and LLVM build.

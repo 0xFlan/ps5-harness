@@ -1,7 +1,6 @@
 #pragma once
 
 #include <deque>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -62,9 +61,6 @@ struct ServerOptions {
   // default: a provider key is never shared, and raw model compute is a
   // separate opt-in from peer turns.
   bool share_compute = false;
-  // Desktop mode opens the workspace after the listener has a real port.
-  bool desktop = false;
-  std::function<void(const std::string&)> open_url;
   // Startup --compute-peer state. The server restores this provider when a
   // person or API call stops the route. It never contains a peer token.
   bool has_compute_fallback = false;

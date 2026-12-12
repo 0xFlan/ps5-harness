@@ -39,7 +39,7 @@ MAKE_ICON := tools/make_icon.py
 
 RESOURCE_SRC := ../../src/resources.cpp
 RESOURCE_HDR := ../../include/ps5h/resources.h
-AGENT_SRC    := $(wildcard ../../src/*.cpp) console_compat.cpp
+AGENT_SRC    := $(filter-out ../../src/desktop_client.cpp,$(wildcard ../../src/*.cpp)) console_compat.cpp
 AGENT_HDR    := $(wildcard ../../include/ps5h/*.h)
 PACBREW_INC  := $(PACBREW_ROOT)/target/user/homebrew/include
 PACBREW_LIB  := $(PACBREW_ROOT)/target/user/homebrew/lib
