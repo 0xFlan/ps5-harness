@@ -102,6 +102,10 @@ std::string default_node_name() {
       clean.push_back(static_cast<char>(c));
     }
   }
+  // A CI runner can have a long or UUID-shaped host name. A default must never
+  // make the process refuse to start, so bound it the same way a peer name is
+  // bounded.
+  if (clean.size() > 40) clean.resize(40);
   return clean.empty() ? "harness" : clean;
 #endif
 }
