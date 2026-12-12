@@ -27,6 +27,11 @@ void Agent::set_api_key_override(const std::string& key) {
   }
 }
 
+void Agent::set_compute_token(const std::string& token) {
+  compute_token_ = token;
+  if (!token.empty()) secrets_.add(token);
+}
+
 Json Agent::completion(const Json& messages, AgentRunStats* stats,
                        bool include_tools) {
   if (!http_) {
@@ -57,10 +62,28 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
   }
   request.url += "/chat/completions";
 
+  const bool peer_compute = !config_.compute_peer.empty();
   // A local model runs in this process. It is deliberately a separate path
   // from the provider policy: it may be cleartext loopback, but only with an
   // explicit port and the /v1 base path, and it never receives a key.
-  if (config_.local_model) {
+  if (peer_compute) {
+    // The peer route is built by the server from a validated PeerLink. It is
+    // not a general private-network exception: only the fixed compute path is
+    // accepted, and the peer's bearer token is the only credential sent.
+    ParsedUrl parsed;
+    if (!parse_url(request.url, &parsed) ||
+        (parsed.scheme != "http" && parsed.scheme != "https") ||
+        parsed.host.empty() || parsed.path != "/api/compute/v1/chat/completions") {
+      log_("peer compute endpoint rejected: expected /api/compute/v1");
+      return Json();
+    }
+    if (compute_token_.empty()) {
+      log_("peer compute is active but the peer token is missing");
+      return Json();
+    }
+    request.headers.emplace_back("Authorization", "Bearer " + compute_token_);
+    request.timeout_seconds = 300;
+  } else if (config_.local_model) {
     std::string reason;
     if (!local_model_endpoint(request.url, &reason)) {
       log_("local model endpoint rejected: " + reason);
@@ -80,7 +103,7 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
 
   request.headers.emplace_back("Content-Type", "application/json");
 
-  if (!config_.local_model) {
+  if (!config_.local_model && !peer_compute) {
     // A runtime key-file selection wins over the startup env/file fallback; an
     // empty override means the current environment variable remains in use.
     std::string key = api_key_override_;

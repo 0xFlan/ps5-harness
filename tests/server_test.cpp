@@ -164,6 +164,11 @@ int child_server(int port, int discovery_port, const std::string& token,
   ModelConfig config;
   config.base_url = "http://127.0.0.1:9/v1";
   config.model = "stub";
+  // Exercise the raw compute proxy against this stub without starting a real
+  // llama.cpp server. The endpoint is loopback-only, exactly as production.
+  config.local_model = true;
+  config.local_model_path = "/tmp/compute-test.gguf";
+  config.local_model_port = 9;
   UrlPolicy policy;
   policy.https_only = false;
   policy.deny_private_ranges = false;
@@ -204,6 +209,8 @@ int child_server(int port, int discovery_port, const std::string& token,
   server.model = "stub";
   server.policy = policy;
   server.context_chars = 8000;
+  server.http = http;
+  server.share_compute = true;
   // One console surface, as the harness creates for --serve.
   server.ui = std::make_shared<ConsoleUi>();
   // One LAN session mesh. The peer transport fails immediately, so the probe
@@ -357,7 +364,32 @@ int main() {
   assert(node_json["protocol"].as_number() == 2);
   assert(node_json["peers"].as_number() == 1);
   assert(node_json["peer_turns"].as_bool());
+  assert(node_json["compute"].as_bool());
+  assert(node_json["compute_model"].as_string() == "stub");
   assert(node_json["urls"].is_array());
+
+  const Json compute = Json::parse(body_of(request(port, "GET", "/api/compute", token)));
+  assert(compute["ok"].as_bool());
+  assert(compute["enabled"].as_bool());
+  assert(compute["available"].as_bool());
+  assert(compute["model"].as_string() == "stub");
+  assert(compute["route"].as_string().empty());
+  const std::string compute_unauth = request(
+      port, "POST", "/api/compute/v1/chat/completions", "",
+      "{\"messages\":[]}");
+  assert(compute_unauth.find("401 Unauthorized") != std::string::npos);
+  const std::string compute_reply = request(
+      port, "POST", "/api/compute/v1/chat/completions", token,
+      "{\"model\":\"stub\",\"messages\":[{\"role\":\"user\","
+      "\"content\":\"raw compute\"}]}");
+  assert(compute_reply.find("200 OK") != std::string::npos);
+  const Json compute_reply_json = Json::parse(body_of(compute_reply));
+  assert(compute_reply_json["choices"][0]["message"]["content"].as_string() ==
+         "hello from stub");
+  const std::string compute_stream = request(
+      port, "POST", "/api/compute/v1/chat/completions", token,
+      "{\"stream\":true,\"messages\":[]}");
+  assert(compute_stream.find("400 Bad Request") != std::string::npos);
 
   const std::string peers_unauth = request(port, "GET", "/api/peers", "");
   assert(peers_unauth.find("401 Unauthorized") != std::string::npos);
@@ -410,11 +442,13 @@ int main() {
   assert(model_get_json["presets"].size() >= 5);
   assert(model_get_json["presets"][0]["base_url"].is_string());
   assert(model_get_json["presets"][0]["local"].as_bool(false));
-  assert(model_get_json["current"]["local"].as_bool(true) == false);
+  assert(model_get_json["current"]["local"].as_bool(false));
+  assert(model_get_json["current"].dump().find("\"api_key\":") ==
+         std::string::npos);
 
   const std::string model_bad = request(
       port, "POST", "/api/model", token,
-      "{\"base_url\":\"file:///tmp\",\"model\":\"bad\"}");
+      "{\"local\":false,\"base_url\":\"file:///tmp\",\"model\":\"bad\"}");
   assert(model_bad.find("400 Bad Request") != std::string::npos);
   assert(body_of(model_bad).find("URL policy") != std::string::npos);
 
@@ -481,6 +515,10 @@ int main() {
   assert(ui_after_json["panel"].as_string() == "model");
   assert(ui_after_json["focus"].as_string() == "model:id");
   assert(ui_after_json["driving"].as_bool(true) == false);
+
+  const Json compute_off = Json::parse(body_of(
+      request(port, "GET", "/api/compute", token)));
+  assert(compute_off["enabled"].as_bool(false) == false);
 
   const std::string chat = request(
       port, "POST", "/api/chat", token,

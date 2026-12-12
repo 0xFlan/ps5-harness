@@ -108,7 +108,8 @@ int main() {
   stub.reply =
       "{\"ok\":true,\"service\":\"ps5-harness\",\"protocol\":2,"
       "\"node\":\"mac\",\"platform\":\"macos\",\"build\":\"build-2\","
-      "\"model\":\"gpt-4o-mini\",\"busy\":false}";
+      "\"model\":\"gpt-4o-mini\",\"busy\":false,"
+      "\"compute\":true,\"compute_model\":\"qwen3.5-0.8b\"}";
   const Json info = mesh->node_info("mac", &error);
   assert(error.empty());
   assert(info["platform"].as_string() == "macos");
@@ -129,6 +130,8 @@ int main() {
     assert(item["reachable"].as_bool());
     assert(item["platform"].as_string() == "macos");
     assert(item["model"].as_string() == "gpt-4o-mini");
+    assert(item["compute"].as_bool());
+    assert(item["compute_model"].as_string() == "qwen3.5-0.8b");
   }
   assert(saw_mac);
   assert(peers.dump().find("fedcba9876543210") == std::string::npos);

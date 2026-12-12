@@ -2,6 +2,7 @@
 
 #include "ps5h/console_ui.h"
 #include "ps5h/net.h"
+#include "ps5h/platform.h"
 
 #if !defined(_WIN32)
 #include <signal.h>
@@ -97,6 +98,13 @@ struct Shared {
   std::atomic<int> https_port{0};
   std::atomic<unsigned long long> listener_generation{0};
   std::atomic<bool> shutdown_requested{false};
+  // Raw compute is separate from agent turns: one proxied completion at a
+  // time, and the previous provider is restored when the route is stopped.
+  std::atomic<bool> compute_busy{false};
+  mutable std::mutex compute_route_mutex;
+  std::string compute_peer;
+  ModelConfig pre_compute_model;
+  bool has_pre_compute = false;
   long long started_at = 0;
 };
 
@@ -218,6 +226,8 @@ std::string reason_phrase(int status) {
     case 409: return "Conflict";
     case 413: return "Payload Too Large";
     case 500: return "Internal Server Error";
+    case 502: return "Bad Gateway";
+    case 503: return "Service Unavailable";
     default: return "Error";
   }
 }
@@ -334,6 +344,24 @@ void install_resume_handler(LogFn log) {
 }
 #endif
 
+std::string url_escape(const std::string& value) {
+  static const char* hex = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(value.size());
+  for (unsigned char c : value) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' ||
+        c == '~') {
+      out.push_back(static_cast<char>(c));
+    } else {
+      out.push_back('%');
+      out.push_back(hex[c >> 4]);
+      out.push_back(hex[c & 0x0f]);
+    }
+  }
+  return out;
+}
+
 std::string one_line(const std::string& value, std::size_t limit) {
   std::string out;
   out.reserve(value.size());
@@ -357,6 +385,41 @@ Json model_json(const ModelConfig& model) {
   out["api_key_file"] = model.api_key_file;
   out["temperature"] = model.temperature;
   out["max_tokens"] = model.max_tokens;
+  // The peer name is safe to show. The peer token lives only in the agent and
+  // is never part of this object.
+  out["compute_peer"] = model.compute_peer;
+  return out;
+}
+
+bool local_compute_enabled(const Shared& shared, ModelConfig* snapshot) {
+  ModelConfig model;
+  {
+    std::lock_guard<std::mutex> lock(shared.model_mutex);
+    model = shared.model;
+  }
+  if (snapshot != nullptr) *snapshot = model;
+  return shared.options.share_compute && model.local_model &&
+         !model.base_url.empty();
+}
+
+Json compute_json(const Shared& shared) {
+  ModelConfig model;
+  const bool enabled = local_compute_enabled(shared, &model);
+  std::string peer;
+  {
+    std::lock_guard<std::mutex> lock(shared.compute_route_mutex);
+    peer = shared.compute_peer;
+  }
+  Json out = Json::object();
+  out["ok"] = true;
+  out["enabled"] = enabled;
+  out["available"] =
+      enabled && !shared.compute_busy.load() && !shared.busy.load();
+  out["kind"] = "local";
+  out["model"] = enabled ? model.model : std::string();
+  out["context"] = enabled ? model.local_model_context : 0;
+  out["busy"] = shared.compute_busy.load();
+  out["route"] = peer;
   return out;
 }
 
@@ -620,6 +683,7 @@ Json state_json(const Shared& shared) {
   }
   state["model"] = model.model;
   state["provider"] = model_json(model);
+  state["compute"] = compute_json(shared);
   state["mode"] = shared.options.plan_mode ? "plan" : "full";
   state["session_title"] = "Console workspace";
   Json tools = Json::array();
@@ -787,6 +851,13 @@ Json apply_model_request(Shared* shared, const Json& input, int* status) {
     return refuse(409, "a turn is already running");
   }
   ModelConfig updated = shared->agent->model_config();
+  // Applying the Model form is an explicit return to the configured provider.
+  // Only endpoint/model fields end the route; a temperature-only update keeps
+  // the selected peer compute route.
+  if (input.contains("base_url") || input.contains("model") ||
+      input.contains("local")) {
+    updated.compute_peer.clear();
+  }
   std::string key_override;
   bool key_changed = false;
   std::string validation_error;
@@ -814,6 +885,13 @@ Json apply_model_request(Shared* shared, const Json& input, int* status) {
   shared->agent->set_model_config(updated);
   if (key_changed) {
     shared->agent->set_api_key_override(key_override);
+  }
+  if (input.contains("base_url") || input.contains("model") ||
+      input.contains("local")) {
+    shared->agent->set_compute_token(std::string());
+    std::lock_guard<std::mutex> lock(shared->compute_route_mutex);
+    shared->compute_peer.clear();
+    shared->has_pre_compute = false;
   }
   {
     std::lock_guard<std::mutex> lock(shared->model_mutex);
@@ -867,6 +945,10 @@ Json node_json(const Shared& shared) {
   }
   out["model"] = model.model;
   out["local_model"] = model.local_model;
+  out["compute"] = shared.options.share_compute && model.local_model;
+  out["compute_model"] =
+      out["compute"].as_bool() ? model.model : std::string();
+  out["compute_busy"] = shared.compute_busy.load();
   out["mode"] = shared.options.plan_mode ? "plan" : "full";
   out["busy"] = shared.busy.load();
   out["tools"] = static_cast<long long>(shared.tools->tools().size());
@@ -1179,6 +1261,15 @@ void handle_connection(net::Socket fd, Shared* shared) {
       body["ok"] = true;
       body["current"] = current;
       body["presets"] = model_presets_json();
+      // A page loaded while a startup compute route is active still needs the
+      // provider form behind it. This is the saved pre-route config, without a
+      // key; the token is never in either object.
+      {
+        std::lock_guard<std::mutex> lock(shared->compute_route_mutex);
+        if (!shared->compute_peer.empty() && shared->has_pre_compute) {
+          body["previous"] = model_json(shared->pre_compute_model);
+        }
+      }
       respond_json(fd, 200, body);
       net::close_socket(fd);
       return;
@@ -1220,6 +1311,271 @@ void handle_connection(net::Socket fd, Shared* shared) {
     } else {
       respond_json(fd, 200, node_json(*shared));
     }
+    net::close_socket(fd);
+    return;
+  }
+
+  // What this node can serve as raw model compute. The endpoint itself is
+  // token-gated like every other /api route; enabling it is an explicit
+  // --share-compute choice and never applies to a cloud provider key.
+  if (path == "/api/compute") {
+    if (request.method != "GET") {
+      respond_json(fd, 405, Json::object());
+    } else {
+      respond_json(fd, 200, compute_json(*shared));
+    }
+    net::close_socket(fd);
+    return;
+  }
+
+  // Point this node's agent at a peer's on-device model. The browser cannot
+  // supply a URL or token: both come from the already validated PeerLink.
+  if (path == "/api/compute/use") {
+    auto refuse = [fd](int status, const std::string& message) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = message;
+      respond_json(fd, status, body);
+    };
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    if (!shared->options.mesh) {
+      refuse(503, "LAN session mesh unavailable");
+      net::close_socket(fd);
+      return;
+    }
+    Json input;
+    try {
+      input = Json::parse(request.body);
+    } catch (const JsonError& failure) {
+      refuse(400, std::string("invalid JSON: ") + failure.what());
+      net::close_socket(fd);
+      return;
+    }
+    const std::string peer = input["peer"].as_string();
+    if (!valid_peer_name(peer)) {
+      refuse(400, "peer must be a configured peer name");
+      net::close_socket(fd);
+      return;
+    }
+    const PeerLink target = shared->options.mesh->link(peer);
+    if (target.name.empty()) {
+      refuse(404, "unknown peer '" + peer + "'");
+      net::close_socket(fd);
+      return;
+    }
+    std::string probe_error;
+    const Json info = shared->options.mesh->node_info(peer, &probe_error);
+    if (!probe_error.empty()) {
+      refuse(502, "peer compute probe failed: " + probe_error);
+      net::close_socket(fd);
+      return;
+    }
+    if (!info["compute"].as_bool(false)) {
+      refuse(409, "peer does not share compute (start it with --share-compute)");
+      net::close_socket(fd);
+      return;
+    }
+
+    std::unique_lock<std::mutex> chat_lock(shared->chat, std::try_to_lock);
+    if (!chat_lock.owns_lock()) {
+      refuse(409, "a turn is already running");
+      net::close_socket(fd);
+      return;
+    }
+    const ModelConfig current = shared->agent->model_config();
+    ModelConfig updated = current;
+    updated.base_url = target.origin + "/api/compute/v1";
+    updated.compute_peer = peer;
+    updated.api_key_env.clear();
+    updated.api_key_file.clear();
+    updated.local_model = false;
+    const std::string peer_model = info["compute_model"].as_string();
+    if (!peer_model.empty()) updated.model = peer_model;
+    {
+      std::lock_guard<std::mutex> lock(shared->compute_route_mutex);
+      if (shared->compute_peer.empty()) {
+        shared->pre_compute_model = current;
+        shared->has_pre_compute = true;
+      }
+      shared->compute_peer = peer;
+    }
+    shared->agent->set_model_config(updated);
+    shared->agent->set_compute_token(target.token);
+    {
+      std::lock_guard<std::mutex> lock(shared->model_mutex);
+      shared->model = updated;
+    }
+    shared->options.model = updated.model;
+    shared->log("compute route -> " + peer + " (" + updated.model + ")");
+    Json body = Json::object();
+    body["ok"] = true;
+    body["current"] = model_json(updated);
+    respond_json(fd, 200, body);
+    net::close_socket(fd);
+    return;
+  }
+
+  if (path == "/api/compute/off") {
+    auto refuse = [fd](int status, const std::string& message) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = message;
+      respond_json(fd, status, body);
+    };
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    std::unique_lock<std::mutex> chat_lock(shared->chat, std::try_to_lock);
+    if (!chat_lock.owns_lock()) {
+      refuse(409, "a turn is already running");
+      net::close_socket(fd);
+      return;
+    }
+    ModelConfig restored = shared->agent->model_config();
+    bool had_route = false;
+    {
+      std::lock_guard<std::mutex> lock(shared->compute_route_mutex);
+      had_route = !shared->compute_peer.empty();
+      if (shared->has_pre_compute) restored = shared->pre_compute_model;
+      shared->compute_peer.clear();
+      shared->has_pre_compute = false;
+    }
+    if (!had_route) {
+      refuse(400, "no peer compute route is active");
+      net::close_socket(fd);
+      return;
+    }
+    restored.compute_peer.clear();
+    shared->agent->set_model_config(restored);
+    shared->agent->set_compute_token(std::string());
+    {
+      std::lock_guard<std::mutex> lock(shared->model_mutex);
+      shared->model = restored;
+    }
+    shared->options.model = restored.model;
+    shared->log("compute route -> configured provider (" + restored.model + ")");
+    Json body = Json::object();
+    body["ok"] = true;
+    body["current"] = model_json(restored);
+    respond_json(fd, 200, body);
+    net::close_socket(fd);
+    return;
+  }
+
+  // Raw compute proxy. It accepts the same OpenAI-compatible completion body
+  // a peer's agent would send, forwards it only to this process's loopback
+  // llama.cpp server, and never exposes a provider key or arbitrary URL.
+  if (path == "/api/compute/v1/chat/completions") {
+    auto refuse = [fd](int status, const std::string& message) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = message;
+      respond_json(fd, status, body);
+    };
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    if (!shared->options.share_compute) {
+      refuse(403, "compute sharing is disabled on this node");
+      net::close_socket(fd);
+      return;
+    }
+    if (shared->busy.load()) {
+      refuse(409, "a local turn is running on this node");
+      net::close_socket(fd);
+      return;
+    }
+    Json input;
+    try {
+      input = Json::parse(request.body);
+    } catch (const JsonError& failure) {
+      refuse(400, std::string("invalid JSON: ") + failure.what());
+      net::close_socket(fd);
+      return;
+    }
+    if (input["stream"].as_bool(false)) {
+      refuse(400, "streaming is not supported by the compute proxy");
+      net::close_socket(fd);
+      return;
+    }
+    ModelConfig model;
+    if (!local_compute_enabled(*shared, &model)) {
+      refuse(503, "no on-device model is available to share");
+      net::close_socket(fd);
+      return;
+    }
+    std::string upstream_url = model.base_url;
+    if (!upstream_url.empty() && upstream_url.back() == '/') {
+      upstream_url.pop_back();
+    }
+    upstream_url += "/chat/completions";
+    std::string local_reason;
+    if (!local_model_endpoint(upstream_url, &local_reason)) {
+      refuse(503, "local model endpoint rejected: " + local_reason);
+      net::close_socket(fd);
+      return;
+    }
+    if (!shared->options.http) {
+      refuse(503, "HTTP client unavailable");
+      net::close_socket(fd);
+      return;
+    }
+    bool expected = false;
+    if (!shared->compute_busy.compare_exchange_strong(expected, true)) {
+      refuse(409, "compute is busy with another request");
+      net::close_socket(fd);
+      return;
+    }
+    struct BusyGuard {
+      std::atomic<bool>* flag;
+      ~BusyGuard() { flag->store(false); }
+    } busy{&shared->compute_busy};
+
+    HttpRequest upstream;
+    upstream.method = "POST";
+    upstream.url = upstream_url;
+    upstream.headers.emplace_back("Content-Type", "application/json");
+    upstream.headers.emplace_back("Accept", "application/json");
+    upstream.body = request.body;
+    upstream.timeout_seconds = 300;
+    upstream.max_body_bytes = 8u * 1024u * 1024u;
+    HttpResponse response;
+    try {
+      response = shared->options.http(upstream);
+    } catch (...) {
+      refuse(502, "compute request failed");
+      net::close_socket(fd);
+      return;
+    }
+    if (!response.error.empty()) {
+      refuse(502, "compute request failed: " + clip(response.error, 300));
+      net::close_socket(fd);
+      return;
+    }
+    if (response.status < 200 || response.status >= 300) {
+      refuse(502, "local model HTTP " + std::to_string(response.status) +
+                    ": " + clip(response.body, 300));
+      net::close_socket(fd);
+      return;
+    }
+    Json reply;
+    try {
+      reply = Json::parse(response.body);
+    } catch (const JsonError& failure) {
+      refuse(502, std::string("local model sent invalid JSON: ") +
+                    failure.what());
+      net::close_socket(fd);
+      return;
+    }
+    respond_json(fd, 200, reply);
     net::close_socket(fd);
     return;
   }
@@ -1641,6 +1997,12 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
   shared->activity = &activity;
   shared->log = log;
   shared->model = agent.model_config();
+  {
+    std::lock_guard<std::mutex> lock(shared->compute_route_mutex);
+    shared->compute_peer = shared->model.compute_peer;
+    shared->pre_compute_model = options.compute_fallback;
+    shared->has_pre_compute = options.has_compute_fallback;
+  }
   refresh_metadata(shared.get());
 
   // Install this before the first listener opens. A browser can connect as
@@ -1687,6 +2049,22 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
   shared->home_tile = std::make_unique<HomeTile>(shared->options.home_tile,
                                                  shared->options.http, log);
   shared->home_tile->start();
+
+  if (options.desktop) {
+    // The token is in the fragment/query because the page needs it to read the
+    // API; it stays on loopback and is not logged here. The server is already
+    // listening, so the browser cannot race the bind.
+    const std::string url = "http://127.0.0.1:" + std::to_string(port) +
+                            "/?token=" + url_escape(options.token) +
+                            "&desktop=1";
+    log("desktop: opening http://127.0.0.1:" + std::to_string(port) +
+        "/?desktop=1");
+    if (options.open_url) {
+      options.open_url(url);
+    } else if (!open_desktop_url(url)) {
+      log("desktop: could not start a browser; open the logged URL manually");
+    }
+  }
 
   // Bind the agent's screen to this process. The view reads live state and the
   // actions reuse the same code paths as the browser API, so a press cannot do

@@ -272,6 +272,8 @@ PeerMesh::Answer PeerMesh::probe(const PeerLink& link) const {
   answer.status.build = body["build"].as_string();
   answer.status.model = body["model"].as_string();
   answer.status.busy = body["busy"].as_bool(false);
+  answer.status.compute = body["compute"].as_bool(false);
+  answer.status.compute_model = body["compute_model"].as_string();
   return answer;
 }
 
@@ -398,6 +400,8 @@ Json PeerMesh::peers_json() const {
     item["build"] = status.build;
     item["model"] = status.model;
     item["busy"] = status.busy;
+    item["compute"] = status.compute;
+    item["compute_model"] = status.compute_model;
     item["error"] = status.error;
     item["checked_at"] = status.checked_at;
     item["age_seconds"] = status.checked_at == 0 ? -1 : now - status.checked_at;

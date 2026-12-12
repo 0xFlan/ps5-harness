@@ -640,6 +640,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 }
 @media (max-width:540px){
   .topbar{padding:13px 15px;min-height:70px;gap:9px}.crumb{font-size:9px}h1{font-size:22px}
+  .mobile-nav button{padding:9px 10px}
   .status{gap:6px}.status .pill{font-size:8.5px;padding:6px 9px}.status .pill#model,.status .ctx,.status #input-pill{display:none}
   .topbar-mark{width:34px;height:34px;flex-basis:34px;font-size:11px}.hero-status{font-size:9px;gap:9px}.hero-system{display:none}
   .hero h2{font-size:33px}.hero p{font-size:14px}.chips{margin-top:22px}.chip{padding:16px 12px}
@@ -657,6 +658,49 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 }
 @media (max-height:640px) and (min-width:901px){
   .messages{padding-top:22px}.hero{margin-top:2vh}.hero-mark{width:56px;height:56px}.hero h2{font-size:38px}.hero p{display:none}
+}
+/* ---- Desktop workspace: pointer and keyboard first --------------------- */
+body.desktop #app{grid-template-columns:264px minmax(0,1fr) 340px}
+body.desktop .sidebar{padding:24px 18px}
+body.desktop .topbar{height:78px}
+body.desktop .tabs{flex-wrap:wrap;row-gap:2px}
+body.desktop .tabs button{padding:9px 10px;font-size:11.5px;min-height:34px;cursor:pointer}
+body.desktop .panel{padding:20px 20px 12px}
+body.desktop .nav button{min-height:38px;font-size:13.5px}
+body.desktop .new-session{min-height:42px}
+body.desktop .chip{padding:10px 15px;min-height:38px}
+body.desktop .icon-btn{min-width:36px;height:34px}
+body.desktop .send{min-height:36px;padding:8px 16px}
+body.desktop .osk,body.desktop #osk-button,body.desktop #virtual-pointer{display:none!important}
+body.desktop .pad-only{display:none!important}
+body.desktop .peer-row{align-items:center}
+body.desktop .peer-row .peer-use{min-height:32px;padding:6px 10px}
+body.desktop .compute-card{border:1px solid var(--ps-hair,#1f3552);border-radius:12px;padding:13px 14px;margin-bottom:16px;background:rgba(255,255,255,.025)}
+body.desktop .compute-card b{display:block;font-size:13px;font-weight:500;margin-bottom:4px}
+body.desktop .compute-card span{display:block;color:var(--ps-ink-3,#8ea3bf);font-size:11px;line-height:1.5}
+body.desktop .compute-card .compute-state{color:#9fdcc0;margin-top:6px}
+body.desktop .compute-card.off .compute-state{color:#ffb4a0}
+body.desktop .compute-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 9px}
+body.desktop .compute-section-head .peer-title{font-size:11px;letter-spacing:.08em;color:#cfe7ff}
+body.desktop .compute-refresh{border:1px solid #2b5c8e;background:#0b1a2c;border-radius:8px;color:#a9d2ff;padding:7px 10px;font-size:10px;cursor:pointer}
+body.desktop .compute-active{border:1px solid #2d5a8b;border-radius:10px;padding:11px 12px;margin-top:14px;font-size:11px;line-height:1.5;color:#cfe7ff;background:#0a1726}
+body.desktop .compute-active b{color:#fff}
+body.desktop .compute-stop{border:1px solid #ff9f6b55;background:#2a1711;color:#ffd8c4;border-radius:8px;padding:7px 10px;font-size:10px;margin-top:8px;cursor:pointer}
+body.desktop .compute-note{color:var(--ps-ink-3,#8ea3bf);font-size:10.5px;line-height:1.5;margin:12px 0 0}
+body.desktop .peer-use{border:1px solid #3f8fe8;background:#1d67c5;color:#fff;border-radius:8px;padding:6px 9px;font-size:10px;cursor:pointer}
+body.desktop .peer-use:disabled{opacity:.4;cursor:default}
+body.desktop .model-current.route{border-color:#3f8fe8;background:#0b1c31}
+body.desktop .model-route{color:#ffd8a8;font-size:10.5px;line-height:1.5;margin-top:7px}
+body.desktop .model-route-stop{border:1px solid #3f8fe8;background:#0b1a2c;border-radius:8px;color:#cfe7ff;padding:7px 10px;font-size:10px;margin-top:8px;cursor:pointer}
+.tabs{flex-wrap:wrap;row-gap:2px}
+body.desktop .peer-note{font-size:10.5px}
+body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop .mobile-nav button[data-mobile="home"],body.desktop #panel-home{display:none!important}
+@media (max-width:1240px){
+  body.desktop #app{grid-template-columns:264px minmax(0,1fr)}
+}
+@media (max-width:900px){
+  body.desktop #app{grid-template-columns:1fr}
+  body.desktop .mobile-nav button{padding:9px 12px;font-size:11px}
 }
 </style>
 </head>
@@ -676,7 +720,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 6 L29 15 L19 15 Z"/><circle cx="38" cy="24" r="5"/><rect x="5" y="19" width="10" height="10" rx="1.5"/><path d="M20.5 34 L27.5 41 M27.5 34 L20.5 41"/></svg></div>
-      <div><div class="brand-name">PS5 Harness</div><div class="brand-sub">System software</div></div>
+      <div><div class="brand-name">PS5 Harness</div><div class="brand-sub" id="brand-sub">System software</div></div>
     </div>
     <button class="new-session" id="new-session">+  New session</button>
     <nav class="nav">
@@ -684,6 +728,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
       <button id="show-activity"><span class="ico">⌁</span>Activity</button>
       <button id="show-tools"><span class="ico">⌘</span>Tools</button>
       <button id="show-peers"><span class="ico">⇄</span>Peers</button>
+      <button id="show-compute"><span class="ico">▦</span>Compute</button>
       <button id="show-model"><span class="ico">◉</span>Model</button>
       <button id="show-home"><span class="ico">▣</span>Home screen</button>
     </nav>
@@ -699,7 +744,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
     <header class="topbar" id="topbar">
       <div class="topbar-head">
         <div class="topbar-mark" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 6 L29 15 L19 15 Z"/><circle cx="38" cy="24" r="5"/><rect x="5" y="19" width="10" height="10" rx="1.5"/><path d="M20.5 34 L27.5 41 M27.5 34 L20.5 41"/></svg></div>
-        <div><div class="crumb">PLAYSTATION 5 / SYSTEM</div><h1>Console workspace</h1></div>
+        <div><div class="crumb" id="crumb">PLAYSTATION 5 / SYSTEM</div><h1 id="workspace-title">Console workspace</h1></div>
       </div>
       <div class="status">
         <span class="pill full" id="mode">Full access</span>
@@ -725,9 +770,10 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
     </section>
     <div class="composer-wrap">
       <nav class="mobile-nav" aria-label="Workspace panels">
-        <button data-mobile="chat" class="active">Console</button>
+        <button data-mobile="chat" class="active">Chat</button>
         <button data-mobile="activity">Activity</button>
         <button data-mobile="tools">Tools</button>
+        <button data-mobile="compute">Compute</button>
         <button data-mobile="model">Model</button>
         <button data-mobile="home">Home</button>
       </nav>
@@ -751,8 +797,9 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
     <div class="tabs">
       <button class="active" data-tab="activity">Activity</button>
       <button data-tab="tools">Tools</button>
+      <button data-tab="compute">Compute</button>
       <button data-tab="model">Model</button>
-      <button data-tab="home">Home screen</button>
+      <button data-tab="home">Home</button>
     </div>
     <div class="panel active" id="panel-activity">
       <h3>Activity</h3>
@@ -767,9 +814,18 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
       </div>
       <div id="tools"><div class="event">Loading…</div></div>
     </div>
+    <div class="panel" id="panel-compute">
+      <h3>LAN compute</h3>
+      <div class="compute-card" id="compute-local"><b>Checking this machine…</b><span>The compute service is loading.</span></div>
+      <div class="compute-section-head"><span class="peer-title">Peer compute</span><button class="compute-refresh" id="compute-refresh" type="button">Refresh</button></div>
+      <div id="compute-peers"><div class="event">Checking peers…</div></div>
+      <div class="compute-active" id="compute-active">This session uses its configured model.</div>
+      <p class="compute-note">A peer shares only the model on the serving machine. Your files, tools, session and approvals stay on this machine. The serving node must be started with --share-compute; peer tokens never reach this page.</p>
+    </div>
     <div class="panel" id="panel-model">
       <h3>Model &amp; provider</h3>
       <div class="model-current" id="model-current">Loading the current provider…</div>
+      <div class="model-route" id="model-route"></div>
       <form class="model-form" id="model-form">
         <label class="model-field">Endpoint preset
           <select id="model-preset" aria-label="Endpoint preset"></select>
@@ -878,8 +934,8 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
     <p>Use whichever input is in front of you. The composer stays a normal text field.</p>
     <dl>
       <dt>Keyboard + mouse</dt><dd>Type in the composer. Enter sends, Shift+Enter adds a line, Ctrl/⌘K returns to the composer. Every button, panel and tool chip is clickable.</dd>
-      <dt>Controller buttons</dt><dd>D-pad or left stick moves focus; ✕ activates; ○ goes back; □ opens the keyboard; △ focuses the composer; Options toggles the keyboard; Create opens this help; L1/R1 switch Activity and Tools.</dd>
-      <dt>Touchpad + pointer</dt><dd>Touch moves the pointer when the browser exposes gamepad touch surfaces; touchpad click, R3 or the touchpad button clicks. If coordinates are not exposed, use the right stick as a pointer and L3 to show it.</dd>
+      <dt class="pad-only">Controller buttons</dt><dd class="pad-only">D-pad or left stick moves focus; ✕ activates; ○ goes back; □ opens the keyboard; △ focuses the composer; Options toggles the keyboard; Create opens this help; L1/R1 switch Activity and Tools.</dd>
+      <dt class="pad-only">Touchpad + pointer</dt><dd class="pad-only">Touch moves the pointer when the browser exposes gamepad touch surfaces; touchpad click, R3 or the touchpad button clicks. If coordinates are not exposed, use the right stick as a pointer and L3 to show it.</dd>
       <dt>Dictation</dt><dd>The mic button uses browser speech recognition and inserts final phrases at the cursor. The device running this page must expose the microphone.</dd>
     </dl>
     <p class="help-note">Speech recognition needs HTTPS or localhost. The default LAN HTTP address will show that requirement instead of silently failing.</p>
@@ -902,8 +958,51 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 <script>
 const $ = (id) => document.getElementById(id);
 const state = { token: '', busy: false, polling: false, history: [], homeTile: null,
-  connected: null, lostAt: 0, reconnectDetail: '' };
+  connected: null, lostAt: 0, reconnectDetail: '', provider: {}, snapshot: null };
 const AUTH_KEY = 'ps5h-token';
+const desktopMode = new URL(window.location.href).searchParams.get('desktop') === '1';
+function applyDesktopMode() {
+  if (!desktopMode) return;
+  document.body.classList.add('desktop');
+  document.title = 'PS Harness';
+  if ($('brand-sub')) $('brand-sub').textContent = 'Desktop harness';
+  if ($('crumb')) $('crumb').textContent = 'PS HARNESS / DESKTOP';
+  if ($('workspace-title')) $('workspace-title').textContent = 'Harness workspace';
+  if ($('session-title')) $('session-title').textContent = 'Harness workspace';
+  const safety = document.querySelector('.safety');
+  if (safety) safety.textContent = 'Runs on this machine. Paths and network calls obey the configured roots and URL policy.';
+  const helpTitle = $('input-help-title');
+  if (helpTitle) helpTitle.textContent = 'Keyboard, mouse and voice';
+  const hint = document.querySelector('.composer-hint');
+  if (hint) hint.textContent = 'ENTER sends · SHIFT+ENTER adds a line · CTRL/⌘K focuses · ⌘1–4 panels';
+  const pill = $('input-pill');
+  if (pill) pill.title = 'Keyboard and mouse shortcuts';
+  localizeDesktopHero();
+}
+function localizeDesktopHero() {
+  if (!desktopMode) return;
+  const hero = $('hero');
+  if (!hero) return;
+  const heading = hero.querySelector('h2');
+  if (heading) heading.textContent = 'Harness workspace';
+  const copy = hero.querySelector('p');
+  if (copy) copy.textContent = 'Your workspace is online. Start a task, inspect this machine, or join compute from another harness node on the LAN. Files and tools stay on this machine.';
+  const status = hero.querySelector('.hero-status');
+  if (status) {
+    const parts = status.querySelectorAll('span');
+    if (parts[0]) parts[0].textContent = 'WORKSPACE READY';
+    if (parts[1]) parts[1].textContent = 'DESKTOP / LOCAL MESH';
+  }
+  const chips = hero.querySelectorAll('.chip');
+  if (chips[0]) {
+    chips[0].dataset.prompt = 'Map this machine: OS, architecture, filesystem layout and the most important processes. Use env_info and system tools first.';
+    const title = chips[0].querySelector('.chip-title');
+    if (title) title.textContent = 'Map this machine';
+  }
+  if (chips[1]) {
+    chips[1].dataset.prompt = 'Find interesting binaries in the configured write roots and identify their formats, imports and strings.';
+  }
+}
 
 function esc(value) {
   return String(value == null ? '' : value)
@@ -950,7 +1049,9 @@ function setConnected(ok, message) {
   state.connected = !!ok;
   $('dot').style.background = ok ? 'var(--green)' : 'var(--red)';
   $('dot').style.boxShadow = '0 0 10px ' + (ok ? '#42d392' : '#ff6b7d');
-  $('conn').textContent = ok ? 'Connected to console' : 'Disconnected · retrying';
+  $('conn').textContent = ok
+    ? (desktopMode ? 'Connected to workspace' : 'Connected to console')
+    : 'Disconnected · retrying';
   if (ok) {
     state.lostAt = 0;
     hideReconnect();
@@ -1036,6 +1137,7 @@ function renderHistory(messages) {
   }
   if (!shown) {
     $('messages').innerHTML = '<div class="hero" id="hero"><div class="hero-status"><i class="ready-dot"></i><span>CONSOLE READY</span><span class="hero-system">PLAYSTATION 5 / WORKSPACE</span></div><div class="hero-mark" aria-hidden="true">PS<span>5</span></div><h2>Console workspace</h2><p>Your console is online. Start a task, inspect the system, or continue the saved trace. Everything runs here, with the tool boundaries you configured.</p><div class="chips"><button class="chip" data-prompt="Map the PS5 architecture and filesystem layout. Start with env_info, then inspect the most important mounts and binaries."><span class="chip-kicker">SYSTEM</span><span class="chip-title">Map the system</span><span class="chip-desc">Architecture, mounts and binaries</span></button><button class="chip" data-prompt="Find the most interesting binaries under /data and identify their formats, imports and strings."><span class="chip-kicker">INSPECT</span><span class="chip-title">Inspect binaries</span><span class="chip-desc">Formats, imports and strings</span></button><button class="chip" data-prompt="Write a new local tool or plugin for this harness, then explain how to load it."><span class="chip-kicker">EXTEND</span><span class="chip-title">Build a tool</span><span class="chip-desc">Add a local capability</span></button><button class="chip" data-prompt="Plan a long research mission over the console, with explicit evidence and stop conditions."><span class="chip-kicker">MISSION</span><span class="chip-title">Plan a mission</span><span class="chip-desc">Evidence and stop conditions</span></button></div></div>';
+    localizeDesktopHero();
     bindChips();
     $('messages').scrollTop = 0;
     return;
@@ -1077,7 +1179,13 @@ function renderState(data) {
       };
     });
   }
-  if (data.session_title) $('session-title').textContent = data.session_title;
+  state.snapshot = data;
+  state.provider = data.provider || {};
+  if (!state.provider.compute_peer) state.configuredProvider = state.provider;
+  if (data.session_title) $('session-title').textContent =
+    desktopMode && data.session_title === 'Console workspace' ? 'Harness workspace' : data.session_title;
+  renderComputeActive(state.provider);
+  renderModelRoute(state.provider);
   if (data.context) {
     $('session-meta').textContent = (data.context.messages || 0) + ' messages · ' +
       (data.context.compactions || 0) + ' compactions';
@@ -1087,6 +1195,7 @@ function renderState(data) {
 }
 let modelBusy = false;
 function modelSource(current) {
+  if (current.compute_peer) return 'peer compute · ' + current.compute_peer + ' · token held by this process';
   if (current.local) return 'on-console · no API key';
   if (current.api_key_file) return 'key file ' + current.api_key_file;
   if (current.api_key_env) return 'env ' + current.api_key_env;
@@ -1095,9 +1204,24 @@ function modelSource(current) {
 function renderModelCurrent(current) {
   const name = current.model || 'model';
   const base = current.base_url || '';
+  $('model-current').classList.toggle('route', !!current.compute_peer);
   $('model-current').innerHTML =
     '<b>' + esc(name) + '</b><br><span>' + esc(base) + '</span><br>' +
     '<span>' + esc(modelSource(current)) + '</span>';
+  renderModelRoute(current);
+}
+function renderModelRoute(current) {
+  const el = $('model-route');
+  if (!el) return;
+  if (current && current.compute_peer) {
+    el.innerHTML = 'Peer compute route active: <b>' + esc(current.compute_peer) +
+      '</b>. Applying this form returns to the configured provider.' +
+      '<br><button class="model-route-stop" id="model-route-stop" type="button">Return to configured provider</button>';
+    const stop = $('model-route-stop');
+    if (stop) stop.onclick = stopCompute;
+  } else {
+    el.textContent = '';
+  }
 }
 function fillModelSuggestions(presets, current) {
   const seen = new Set();
@@ -1137,7 +1261,12 @@ async function loadModelSettings() {
   try {
     const data = await api('/api/model', { timeoutMs: 10000 });
     state.modelData = data;
-    fillModelForm(data.current, data.presets);
+    const current = data.current || {};
+    const formSource = current.compute_peer
+      ? (state.configuredProvider || data.previous || {})
+      : current;
+    fillModelForm(formSource, data.presets);
+    renderModelCurrent(current);
   } catch (error) {
     if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
     else $('model-error').textContent = String(error.message || error);
@@ -1368,7 +1497,114 @@ async function checkPeers() {
     if (button) { button.disabled = false; button.textContent = 'Check now'; }
   }
 }
+let computeBusy = false;
+function renderComputeActive(provider) {
+  const el = $('compute-active');
+  if (!el) return;
+  const peer = provider && provider.compute_peer;
+  if (!peer) {
+    el.innerHTML = 'This session uses its configured model. Files and tools stay on this machine.';
+    return;
+  }
+  el.innerHTML = 'Using model compute from <b>' + esc(peer) + '</b>. This machine still runs the files, tools and approvals.' +
+    '<br><button class="compute-stop" id="compute-stop" type="button">Stop peer compute</button>';
+  const stop = $('compute-stop');
+  if (stop) stop.onclick = stopCompute;
+}
+function renderCompute(local, peers) {
+  const localEl = $('compute-local');
+  if (localEl) {
+    const enabled = !!(local && local.enabled);
+    localEl.className = 'compute-card' + (enabled ? '' : ' off');
+    const model = local && local.model ? local.model : 'no local model';
+    const context = local && local.context ? (' · ' + local.context + ' ctx') : '';
+    const status = enabled
+      ? (local.busy ? 'Busy with a peer request.' : 'Ready for peer requests.')
+      : 'Not shared. Start this node with --share-compute to offer its local model.';
+    localEl.innerHTML = '<b>' + (enabled ? 'Sharing this machine' : 'Compute not shared') +
+      '</b><span>' + esc(model + context) + '</span><span class="compute-state">' + esc(status) + '</span>';
+  }
+  const list = $('compute-peers');
+  if (!list) return;
+  const rows = ((peers && peers.peers) || []).filter((peer) => peer.compute);
+  if (!rows.length) {
+    list.innerHTML = '<div class="event">No peer advertises shared compute yet. Start the other node with --share-compute and check its link.</div>';
+    return;
+  }
+  list.innerHTML = rows.map((peer) => {
+    const bits = [];
+    if (peer.platform) bits.push(peer.platform);
+    if (peer.compute_model) bits.push(peer.compute_model);
+    else if (peer.model) bits.push(peer.model);
+    if (!peer.reachable && peer.error) bits.push(peer.error);
+    const enabled = peer.reachable && peer.compute;
+    return '<div class="peer-row"><span class="peer-dot' + (peer.reachable ? ' on' : ' off') + '"></span>' +
+      '<div class="peer-body"><div class="peer-name">' + esc(peer.name) + '</div>' +
+      '<div class="peer-meta">' + esc(bits.join(' · ')) + '</div></div>' +
+      '<button class="peer-use" type="button" data-compute-peer="' + esc(peer.name) + '"' +
+      (enabled ? '' : ' disabled') + '>Use compute</button></div>';
+  }).join('');
+  document.querySelectorAll('[data-compute-peer]').forEach((button) => {
+    button.onclick = () => useCompute(button.dataset.computePeer);
+  });
+}
+async function loadCompute() {
+  if (!state.token || computeBusy) return;
+  try {
+    const local = await api('/api/compute', { timeoutMs: 8000 });
+    let peers = { peers: [] };
+    try { peers = await api('/api/peers', { timeoutMs: 8000 }); } catch (_) {}
+    renderCompute(local, peers);
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else {
+      const localEl = $('compute-local');
+      if (localEl) localEl.innerHTML = '<b>Compute status unavailable</b><span>' + esc(String(error.message || error)) + '</span>';
+    }
+  }
+}
+async function useCompute(peer) {
+  if (!peer || computeBusy) return;
+  const previous = state.provider || {};
+  if (previous && !previous.compute_peer) state.configuredProvider = previous;
+  computeBusy = true;
+  try {
+    const data = await api('/api/compute/use', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ peer: peer }), timeoutMs: 15000
+    });
+    state.provider = data.current || {};
+    renderComputeActive(state.provider);
+    renderModelRoute(state.provider);
+    toast('Using compute from ' + peer);
+    computeBusy = false;
+    await refreshState();
+    await loadCompute();
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else toast(String(error.message || error));
+  } finally { computeBusy = false; }
+}
+async function stopCompute() {
+  if (computeBusy) return;
+  computeBusy = true;
+  try {
+    const data = await api('/api/compute/off', { method: 'POST', timeoutMs: 15000 });
+    state.provider = data.current || {};
+    state.configuredProvider = state.provider;
+    renderComputeActive(state.provider);
+    renderModelRoute(state.provider);
+    toast('Returned to the configured model');
+    computeBusy = false;
+    await refreshState();
+    await loadCompute();
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else toast(String(error.message || error));
+  } finally { computeBusy = false; }
+}
 $('peer-check').addEventListener('click', checkPeers);
+$('compute-refresh').addEventListener('click', loadCompute);
 $('show-peers').addEventListener('click', () => {
   selectTab('tools');
   const section = $('peers');
@@ -1376,6 +1612,7 @@ $('show-peers').addEventListener('click', () => {
 });
 $('show-activity').addEventListener('click', () => selectTab('activity'));
 $('show-tools').addEventListener('click', () => selectTab('tools'));
+$('show-compute').addEventListener('click', () => selectTab('compute'));
 $('show-model').addEventListener('click', () => selectTab('model'));
 $('show-home').addEventListener('click', () => selectTab('home'));
 $('model').addEventListener('click', () => selectTab('model'));
@@ -1384,11 +1621,11 @@ $('model-form').addEventListener('submit', applyModelSettings);
 function selectTab(name) {
   document.body.classList.toggle('home-tab', name === 'home');
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
-  ['activity', 'tools', 'model', 'home'].forEach((panel) => {
+  ['activity', 'tools', 'compute', 'model', 'home'].forEach((panel) => {
     const element = $('panel-' + panel);
     if (element) element.classList.toggle('active', name === panel);
   });
-  if (window.innerWidth <= 1150) {
+  if (window.innerWidth <= 1240) {
     document.querySelector('.inspector').classList.add('mobile-open');
     document.body.classList.add('mobile-panel');
     document.querySelectorAll('[data-mobile]').forEach((b) => b.classList.toggle('active', b.dataset.mobile === name));
@@ -1396,6 +1633,7 @@ function selectTab(name) {
   if (name === 'model') loadModelSettings();
   if (name === 'home') refreshHomeTile();
   if (name === 'tools') loadPeers();
+  if (name === 'compute') loadCompute();
   echoPanel(name);
 }
 // The agent's screen and this page are the same surface. A panel a person opens
@@ -1773,6 +2011,7 @@ function handlePad(pad, now) {
   if (edge(pad, 16)) toggleHelp();
 }
 function inputFrame(now) {
+  if (desktopMode) { requestAnimationFrame(inputFrame); return; }
   const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter((pad) => pad && pad.connected) : [];
   const pad = pads.length ? pads[0] : null;
   if (pad) {
@@ -2017,9 +2256,14 @@ $('prompt').addEventListener('click', () => saveCaret($('prompt')));
 $('prompt').addEventListener('input', () => saveCaret($('prompt')));
 document.addEventListener('keydown', (event) => {
   const active = document.activeElement;
+  if (desktopMode && (event.ctrlKey || event.metaKey) && !event.altKey && !isEditable(active)) {
+    const panel = ({ '1': 'activity', '2': 'tools', '3': 'compute', '4': 'model' })[event.key];
+    if (panel) { event.preventDefault(); selectTab(panel); return; }
+  }
   if (event.key === 'Escape') {
     if (inputState.osk) { closeOSK(); event.preventDefault(); return; }
     if (!$('input-help').classList.contains('hidden')) { toggleHelp(false); event.preventDefault(); return; }
+    if (document.body.classList.contains('mobile-panel')) { closeMobilePanel(); event.preventDefault(); return; }
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault(); $('prompt').focus(); return;
@@ -2034,6 +2278,7 @@ document.addEventListener('keydown', (event) => {
   }
 });
 window.addEventListener('gamepadconnected', (event) => {
+  if (desktopMode) return;
   const pad = event.gamepad;
   if (pad) {
     setPad(pad);
@@ -2043,6 +2288,7 @@ window.addEventListener('gamepadconnected', (event) => {
   toast('Controller connected: ' + padLabel(pad));
 });
 window.addEventListener('gamepaddisconnected', () => {
+  if (desktopMode) return;
   setPad(null);
   inputState.lastButtons = [];
   inputState.lastDir = '';
@@ -2053,6 +2299,7 @@ refreshOSKLetters();
 setPad(null);
 requestAnimationFrame(inputFrame);
 
+applyDesktopMode();
 bindChips();
 boot();
 /* ---- PS5 ambient particle field ---------------------------------------

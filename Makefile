@@ -88,6 +88,17 @@ CXXFLAGS += $(LOCAL_MODEL_DEFS)
 
 all: build/harness$(EXE)
 
+# Standalone host builds. `desktop-bundle` stages a launcher for the host OS;
+# the harness itself still needs the system curl/OpenSSL libraries.
+.PHONY: host desktop desktop-bundle
+host: build/harness$(EXE)
+
+desktop-bundle: build/harness$(EXE)
+	python3 tools/build_desktop.py
+
+desktop: desktop-bundle
+	@echo "Desktop bundle staged in build/desktop/"
+
 build:
 	@mkdir -p build
 
@@ -169,6 +180,12 @@ build/federation_test.o: tests/federation_test.cpp | build
 build/federation_test$(EXE): $(LIB_OBJ) build/federation_test.o
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
 
+build/compute_agent_test.o: tests/compute_agent_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/compute_agent_test$(EXE): $(LIB_OBJ) build/compute_agent_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
+
 # server_test needs the network-gate test hook in server.cpp. Compile a
 # separate test object so the production listener remains free of test code.
 SERVER_TEST_DEFS := -DPS5H_TEST_HOOKS
@@ -229,7 +246,7 @@ local-kit:
 	$(MAKE) -C platform/ps5 package
 	python3 tools/make_release.py --model "$(LOCAL_MODEL)"
 
-test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
+test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/compute_agent_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
 	./build/policy_surface_test$(EXE)
 	./build/core_test$(EXE)
 	./build/resources_test$(EXE)
@@ -243,6 +260,7 @@ test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE
 	./build/power_tools_test$(EXE)
 	./build/console_ui_test$(EXE)
 	./build/federation_test$(EXE)
+	./build/compute_agent_test$(EXE)
 	./build/server_test$(EXE)
 	./build/home_tile_test$(EXE)
 ifneq ($(WINDOWS),1)

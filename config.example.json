@@ -14,6 +14,8 @@
   "delegation_max_depth": 2,
   "node_name": "",
   "peer_turns": true,
+  "share_compute": false,
+  "compute_peer": "",
   "peers": [],
   "allowed_roots": ["/data/homebrew", "/mnt/usb0"],
   "read_roots": ["/data/homebrew", "/mnt/usb0"],

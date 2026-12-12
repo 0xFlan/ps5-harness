@@ -25,6 +25,11 @@ struct ModelConfig {
   // Optional console-friendly fallback for a loader that cannot set env vars.
   // The key itself is never stored in the config; this is only a path.
   std::string api_key_file;
+  // Set only by the peer-compute route. A non-empty compute_peer sends
+  // completions to that peer's /api/compute/v1 endpoint instead of a provider.
+  // The bearer token lives in Agent::compute_token_, not here: this struct is
+  // copied into shared state and its fields are returned to the browser.
+  std::string compute_peer;
   double temperature = 0.2;
   int max_tokens = 0;
 };
@@ -72,6 +77,10 @@ class Agent {
   ModelConfig model_config() const { return config_; }
   void set_model_config(const ModelConfig& config) { config_ = config; }
   void set_api_key_override(const std::string& key);
+  // The peer token is never part of ModelConfig or model_json. Callers set it
+  // only when they install a validated compute route, and clear it when they
+  // leave that route.
+  void set_compute_token(const std::string& token);
 
  private:
   Json completion(const Json& messages, AgentRunStats* stats,
@@ -88,6 +97,7 @@ class Agent {
   RuntimeBudget budget_;
   ToolExecutor executor_;
   std::string api_key_override_;
+  std::string compute_token_;
 };
 
 }  // namespace ps5h

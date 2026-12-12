@@ -177,6 +177,8 @@ joins the mesh only when you add its URL and token to the config.
 | `peers[].url` | string | Peer origin: `http://<private-ip>:<port>` or `https://<host>[:<port>]`. No path. |
 | `peers[].token` | string | The peer's serve token, 16..512 characters. |
 | `peer_turns` | boolean | When false, other nodes can see this node but `POST /api/peer/ask` returns 403. Default: true. |
+| `share_compute` | boolean | Offer this node's on-device model to linked peers. Needs `model.local = true`. Default: false. |
+| `compute_peer` | string | Start this node's model calls through a named peer's shared compute. The peer link must exist. |
 
 The `url` rule is strict. `https` accepts any host. `http` accepts only
 `localhost`, a loopback address, or a private IPv4 address, and it needs an
@@ -191,6 +193,8 @@ simple: a bearer token must not cross the public internet in cleartext.
 | `--peer <name=url>` | Adds or replaces one peer for this run. |
 | `--peer-token <name=token>` | Sets the token for a `--peer` link. Prefer the config file: a command-line token is visible to other local processes. |
 | `--no-peer-turns` | Refuses remote turns. Peers can still probe this node. |
+| `--share-compute` | Offers the on-device model. Needs `--local-model`; provider keys are never shared. |
+| `--compute-peer <name>` | Routes model calls through a configured peer's shared on-device model. |
 
 Flags override a config entry with the same name. The token stays in the config
 when you only change the URL with `--peer`.
@@ -201,12 +205,16 @@ Every `/api/` route needs `Authorization: Bearer <serve token>`.
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/node` | GET | This node's identity: `node`, `platform`, `build`, `model`, `busy`, `tools`, `messages`, `peers`, `peer_turns`, `urls`. |
+| `/api/node` | GET | This node's identity: `node`, `platform`, `build`, `model`, `busy`, `compute`, `compute_model`, `compute_busy`, `tools`, `messages`, `peers`, `peer_turns`, `urls`. |
 | `/api/peers` | GET | The peer table with the last liveness result. No tokens. |
 | `/api/peers` | POST | Add or replace a peer: `{"name","url","token"}`. |
 | `/api/peers?name=<name>` | DELETE | Remove a peer. |
 | `/api/peers/probe` | POST | Probe every peer now and return the table. |
 | `/api/peer/ask` | POST | Run one turn here: `{"task":"...","timeout_seconds":120}`. Refuses with 409 when a turn is already running. |
+| `/api/compute` | GET | This node's compute offer: `enabled`, `available`, `model`, `context`, `busy`, `route`. |
+| `/api/compute/use` | POST | Route this node through a peer: `{"peer":"name"}`. The URL and token come from the existing link. |
+| `/api/compute/off` | POST | Return to the configured provider. |
+| `/api/compute/v1/chat/completions` | POST | Raw OpenAI-compatible completion through the local model. Token-gated and available only with `--share-compute`. |
 
 `/.well-known/ps5h` (public) and the UDP answer also carry `node`, `platform`,
 `peers` and `peer_turns`, so discovery can name a node before you trust it.
@@ -222,6 +230,21 @@ Every `/api/` route needs `Authorization: Bearer <serve token>`.
 `peer_ask` is a mutating tool: it makes another session act on its machine. With
 `--plan` it is removed from the registry with the other write tools. `peer_list`
 and `peer_discover` stay, because they only read.
+
+## Share compute
+
+`--local-model --share-compute` makes a node's on-device model available to its
+linked peers. The peer table gains `compute` and `compute_model`; the Compute
+panel in the workspace lists those peers. Selecting one changes this node's
+model base URL to the peer's fixed `/api/compute/v1` path and uses the peer
+link's token. `--compute-peer <name>` does the same at startup.
+
+This is raw model compute, not a peer turn. The caller's agent keeps its own
+files, tools, roots and approvals; only the completion request crosses the LAN.
+The receiving node forwards the request to its loopback llama.cpp server, one
+request at a time, with a bounded body and timeout. Cloud provider keys are
+never offered, and `/api/compute` reports `enabled:false` when the node has no
+shared local model. The token still grants full access to the serving node.
 
 ## Security rules
 

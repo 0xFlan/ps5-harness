@@ -76,6 +76,7 @@ technical terms on first use.
 - [What you can do](#what-you-can-do)
 - [Terms used in this README](#terms-used-in-this-readme)
 - [Quick start on a host](#quick-start-on-a-host)
+- [Desktop app for macOS, Windows and Linux](#desktop-app-for-macos-windows-and-linux)
 - [Run the model on the console (no key)](#run-the-model-on-the-console-no-key)
 - [Choose a model and endpoint](#choose-a-model-and-endpoint)
 - [Start the browser workspace](#start-the-browser-workspace)
@@ -167,6 +168,7 @@ it.
 
 ```bash
 make                  # build/harness
+make desktop-bundle   # stage build/desktop/ for this host
 make test             # run the host test suite
 make fuzz-run         # sanitizer fuzz runs, 20,000 iterations each
 make sanitize-test    # sanitizer runs for recon and mission tests
@@ -201,6 +203,31 @@ Useful flags:
 | `--skills <dir>` | Sets the skills directory. |
 | `--ui-shot` | Prints one console-driver frame and exits. |
 | `--ui-flow <file>` | Runs a bounded console-driver flow file and exits. |
+| `--desktop` | Starts on a free port and opens the desktop workspace in an app window. |
+| `--share-compute` | Offers this node's on-device model to authenticated peers. Needs `--local-model`. |
+| `--compute-peer <name>` | Routes this node's model calls through a configured peer's shared model. |
+
+## Desktop app for macOS, Windows and Linux
+
+The host harness is a standalone desktop program: it needs no PS5, console
+assets or second app. `make desktop-bundle` stages a launcher for the host OS
+under `build/desktop/`: a macOS `.app`, a Windows `Launch.cmd`, or a Linux
+`launch.sh` and `.desktop` file. Each launcher starts the same binary with
+`--desktop`.
+
+`--desktop` uses a stable workspace at `$HOME/.ps5h/workspace` (or the Windows
+profile equivalent) when no roots are configured, chooses a free port, and
+opens the existing workspace with `?desktop=1`. In that mode the layout is
+mouse-and-keyboard first: the controller hints and on-screen keyboard are
+hidden, hit targets are larger, and Ctrl/Cmd+1..4 switch the inspector panels.
+The full harness is still present: tools, skills, missions, peers, local model,
+sessions and the same path and URL policy.
+
+The app window is the installed Chrome, Edge or Chromium browser in `--app`
+mode, with the default browser as a fallback. The binary remains dynamically
+linked to system curl/OpenSSL, and the local model needs the pinned llama.cpp
+archives at build time. See [`docs/DESKTOP.md`](docs/DESKTOP.md) for packaging,
+first-run and platform limits.
 
 ## Run the model on the console (no key)
 
@@ -511,6 +538,29 @@ The link carries no files and no shell. It starts one bounded agent turn on the
 other machine. Each node needs an entry for the other if you want calls in both
 directions. The peer protocol is the same on PS5, macOS, Linux and Windows. See
 [`docs/PEERS.md`](docs/PEERS.md).
+
+### Share model compute on the LAN
+
+A node with `--local-model --share-compute` offers its on-device model to peers
+that already have a link and token. The peer can then use that model for its
+own turns from **Compute** in the workspace, or start with
+`--compute-peer <name>`:
+
+```bash
+# Mac with the GGUF, sharing it:
+./build/harness --desktop --local-model --local-model-path model.gguf \
+  --share-compute --node studio-mac
+
+# Second host using the Mac's model, but its own files and tools:
+./build/harness --config pc-mesh.json --compute-peer studio-mac --serve 8788
+```
+
+Only the loopback llama.cpp model is shared. A cloud provider key is never
+proxied, and the caller's files, tools and approvals stay on the caller. The
+serving node accepts one raw completion at a time and refuses a second request
+while busy. The compute endpoints are token-gated like the rest of the API; a
+serve token still grants full access to the node that issued it, so use this
+only on a trusted LAN.
 
 ### Run a Windows node
 
@@ -872,6 +922,8 @@ harness process; load only plugin directories that you trust.
 | `max_steps` | Tool steps per run, 0 to 64. |
 | `delegation_max_depth` | Child depth, 0 to 8. Zero disables delegation. |
 | `allowed_roots` | Directories that writes may touch. |
+| `share_compute` | Offer the on-device model to linked peers. Default: false. |
+| `compute_peer` | Name of a configured peer whose shared model this node uses. |
 | `read_roots` | Directories that reads may touch. |
 | `secret_env` | Environment names whose values are scrubbed from tool output. |
 | `url_policy.https_only` | Reject cleartext URLs. Keep this `true` outside tests. |
@@ -977,7 +1029,8 @@ The security model is in [`docs/SECURITY.md`](docs/SECURITY.md).
 | Skill use | Verified on host | Figure 1 shows the `tool skill` call for `local-architect` before the swarm starts. |
 | Console tool surface | Verified in prior hardware runs | `env_info`, `fs_tree`, `file_info`, `fs_strings`, skills, edits, delegation, plan mode, and package checks are recorded in `docs/CONSOLE-REPORT.md`. |
 | Console model picker | Verified on console | The console serves the new panel on the single harness listener at port 8792. Legacy listeners on 8789/8790/8791 were retired. The panel switched the live process to DeepSeek and completed a real Venice turn with 3,188 tokens; see Figures 2 and 3. |
-| LAN session mesh | Verified on host | `federation_test` covers origin, name and token rules, probe, 401, a busy peer, a network error, the task cap, the three tools and token redaction. `server_test` covers `/api/node`, `/api/peers`, a probe against a dead peer and a full `/api/peer/ask` turn through the stub model. Two live harness processes on one host were run on 2026-12-12: node A listed node B and got `answer from node B` through `peer_ask` (16 tokens, 1 step). No console-to-Mac turn has been made. |
+| LAN session mesh | Verified on host | `federation_test` covers origin, name and token rules, probe, 401, a busy peer, a network error, the task cap, the three tools, token redaction and the `compute` capability fields. `server_test` covers `/api/node`, `/api/peers`, a probe against a dead peer and a full `/api/peer/ask` turn through the stub model. Two live harness processes on one host were run on 2026-12-12: node A listed node B and got `answer from node B` through `peer_ask` (16 tokens, 1 step). No console-to-Mac turn has been made. |
+| LAN compute sharing | Verified on host | `compute_agent_test` checks the fixed peer path, bearer token, missing-token refusal and path refusal. `server_test` starts with a shared stub local model, checks `/api/compute` and `/api/node`, and sends a raw completion through `/api/compute/v1/chat/completions`. `federation_test` checks the advertised fields. No two-machine GPU turn was measured. |
 | Windows host | Verified in CI | The `windows-latest` job built with `-Werror`, passed `make test` (including `federation_test` and `server_test`), and ran `tools/peer_smoke.py`: node A listed node B and `peer_ask` returned `answer from node B`; node B reported `platform: windows`. |
 | Console driver | Verified on host | `console_ui_test` drives navigation, field entry, a model apply, a composer send and a 15-step flow, and checks that a mismatch stops at its own index. A live `--serve` turn with a stub provider called `screen_press {"button":"r1"}` and `/api/ui` then reported panel `tools`, focus `rail:tools`, driving true. `--ui-flow` runs the same executor with no model. `server_test` reports `model:id` through the page path and checks `/api/ui` moves to that panel without claiming the agent is driving. No console run yet. |
 | Rest-mode resume | Host simulation only | `server_test` covers `SIGCONT`, network gating, and listener rebind. A real rest-mode suspend is not tested on hardware. |
@@ -1021,9 +1074,13 @@ a console performance result. The pass removed the temporary key file.
 - A peer link is cleartext HTTP by default, and its token gives full access to
   that node. Use a trusted network, or `https://` peer URLs. Each link works in
   one direction only.
-- The mesh runs on PS5, macOS, Linux and Windows. The Windows build uses a
-  provider endpoint; the on-console llama.cpp runtime is not built for Windows.
-  Rest-mode resume is POSIX-only.
+- The mesh runs on PS5, macOS, Linux and Windows. The on-console llama.cpp
+  runtime is not built for Windows, so a Windows node cannot serve local model
+  compute, but it can use a peer's shared compute. Rest-mode resume is
+  POSIX-only.
+- The desktop app is a launcher around the browser workspace, not a native GUI
+  toolkit. It is unsigned, dynamically linked to system curl/OpenSSL, and does
+  not bundle a model or a browser. See [`docs/DESKTOP.md`](docs/DESKTOP.md).
 - The console validation covers one direct model turn and a runtime switch, not
   a full console swarm. Run your own bounded mission before relying on swarm
   performance on the console.
@@ -1044,6 +1101,8 @@ a console performance result. The pass removed the temporary key file.
   build inputs, console measurements, and limits.
 - [`docs/PEERS.md`](docs/PEERS.md) — sessions on other machines: config, flags,
   API, tools, security rules and limits.
+- [`docs/DESKTOP.md`](docs/DESKTOP.md) — standalone launchers, desktop workspace,
+  local workspace roots, LAN compute setup and packaging limits.
 - [`docs/RELEASE.md`](docs/RELEASE.md) — release contents and verification.
 - [`platform/ps5/BUILD.md`](platform/ps5/BUILD.md) — payload SDK and LLVM build.
 - [`docs/AUDIT.md`](docs/AUDIT.md) — defects that produced the current rules.

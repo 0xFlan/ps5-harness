@@ -40,6 +40,10 @@ struct PeerStatus {
   std::string build;
   std::string model;
   bool busy = false;
+  // The peer advertises only its own on-device model. A cloud provider key is
+  // never shared, and a node without --share-compute reports false.
+  bool compute = false;
+  std::string compute_model;
   std::string error;
   long long checked_at = 0;
 };

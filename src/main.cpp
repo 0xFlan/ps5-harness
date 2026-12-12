@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -644,6 +645,9 @@ void print_usage() {
       "  --peer <name=url>    Add a session on the LAN (see docs/PEERS.md)\n"
       "  --peer-token <name=token>  Token for a --peer link (prefer the config file)\n"
       "  --no-peer-turns      Let peers see this node but refuse their turns\n"
+      "  --share-compute      Share the on-device model with token-authenticated peers\n"
+      "  --compute-peer <n>   Use peer <n>'s shared on-device model for this node's turns\n"
+      "  --desktop            Desktop workspace: free port + browser app window\n"
       "  --session <file>     Persist the browser conversation to this JSON file\n"
       "  --context-chars <n>  Transcript budget before compaction (default 120000)\n"
       "  --web-shell <file>   Console web-app shell for the home-screen tile\n"
@@ -697,6 +701,12 @@ int main(int argc, char** argv) {
   bool plan_mode = false;
   bool serve = false;
   bool serve_tls = false;
+  bool desktop = false;
+  bool share_compute = false;
+  std::string compute_peer;
+  std::string compute_token;
+  ModelConfig compute_fallback;
+  bool have_compute_fallback = false;
   std::string mission_path;
   int serve_port = 8787;
   int https_port = 8790;
@@ -843,6 +853,16 @@ int main(int argc, char** argv) {
     } else if (arg == "--no-peer-turns") {
       peer_turns = false;
       peer_turns_from_flag = true;
+    } else if (arg == "--share-compute") {
+      share_compute = true;
+    } else if (arg == "--compute-peer") {
+      compute_peer = next("--compute-peer");
+    } else if (arg == "--desktop") {
+      // The launcher opens the page after the listener has selected a free
+      // port. Zero is a request, not a public port.
+      desktop = true;
+      serve = true;
+      serve_port = 0;
     } else if (arg == "--session") {
       session_path = next("--session");
     } else if (arg == "--web-shell") {
@@ -1036,6 +1056,12 @@ int main(int argc, char** argv) {
       if (root["peer_turns"].is_bool() && !peer_turns_from_flag) {
         peer_turns = root["peer_turns"].as_bool();
       }
+      if (root["share_compute"].is_bool()) {
+        share_compute = root["share_compute"].as_bool();
+      }
+      if (root["compute_peer"].is_string() && compute_peer.empty()) {
+        compute_peer = root["compute_peer"].as_string();
+      }
       if (root["system_prompt"].is_string()) {
         system_prompt = root["system_prompt"].as_string();
         system_prompt_from_config = true;
@@ -1217,8 +1243,21 @@ int main(int argc, char** argv) {
                  "combined with --serve, --mission or --call\n");
     return 2;
   }
-  if (serve && (serve_port < 1 || serve_port > 65535)) {
-    std::fprintf(stderr, "--serve port must be between 1 and 65535\n");
+  if (serve && ((serve_port < 0) || (serve_port == 0 && !desktop) ||
+                serve_port > 65535)) {
+    std::fprintf(stderr, "--serve port must be 1..65535 (0 only with --desktop)\n");
+    return 2;
+  }
+  if (share_compute && !config.local_model) {
+    std::fprintf(stderr, "--share-compute needs --local-model; provider keys are never shared\n");
+    return 2;
+  }
+  if (!compute_peer.empty() && config.local_model) {
+    std::fprintf(stderr, "--compute-peer and --local-model cannot be combined\n");
+    return 2;
+  }
+  if (!compute_peer.empty() && !valid_peer_name(compute_peer)) {
+    std::fprintf(stderr, "--compute-peer must name a configured peer\n");
     return 2;
   }
   if (discovery_port < 0 || discovery_port > 65535) {
@@ -1278,6 +1317,31 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  if (desktop) {
+    // Finder and the Windows/Linux launchers may start the binary with an
+    // unrelated working directory. Use a stable per-user workspace instead of
+    // exposing the whole home directory or depending on the launch directory.
+    const char* home = std::getenv("PS5H_HOME");
+    if (home == nullptr || *home == '\0') home = std::getenv("HOME");
+    if (home == nullptr || *home == '\0') home = std::getenv("USERPROFILE");
+    if (home == nullptr || *home == '\0') {
+      std::fprintf(stderr, "--desktop needs PS5H_HOME, HOME or USERPROFILE\n");
+      return 2;
+    }
+    const std::string app_home = std::string(home) + "/.ps5h";
+    const std::string workspace = app_home + "/workspace";
+    if (mkdir(app_home.c_str(), 0700) != 0 && errno != EEXIST) {
+      std::fprintf(stderr, "cannot create desktop home: %s\n", app_home.c_str());
+      return 1;
+    }
+    if (mkdir(workspace.c_str(), 0700) != 0 && errno != EEXIST) {
+      std::fprintf(stderr, "cannot create desktop workspace: %s\n", workspace.c_str());
+      return 1;
+    }
+    if (allowed_roots.empty()) allowed_roots.push_back(workspace);
+    if (read_roots.empty()) read_roots = allowed_roots;
+    if (session_path.empty()) session_path = workspace + "/session.json";
+  }
   if (allowed_roots.empty()) {
     const char* cwd = std::getenv("PWD");
     char buffer[1024];
@@ -1374,6 +1438,42 @@ int main(int argc, char** argv) {
   if (mesh->link_count() > 0) {
     log("mesh: node=" + self.name + " peers=" +
         std::to_string(mesh->link_count()));
+  }
+
+  // A startup compute route uses a configured peer link, never a URL or token
+  // from the command line directly. The peer must advertise its on-device
+  // model; a cloud provider is never proxied this way.
+  if (!compute_peer.empty()) {
+    const PeerLink target = mesh->link(compute_peer);
+    if (target.name.empty()) {
+      std::fprintf(stderr, "--compute-peer: unknown peer '%s'\n",
+                   compute_peer.c_str());
+      return 2;
+    }
+    std::string probe_error;
+    const Json info = mesh->node_info(compute_peer, &probe_error);
+    if (!probe_error.empty()) {
+      std::fprintf(stderr, "--compute-peer: %s\n", probe_error.c_str());
+      return 1;
+    }
+    if (!info["compute"].as_bool(false)) {
+      std::fprintf(stderr,
+                   "--compute-peer: peer '%s' does not share compute "
+                   "(start it with --share-compute and --local-model)\n",
+                   compute_peer.c_str());
+      return 2;
+    }
+    compute_fallback = config;
+    have_compute_fallback = true;
+    config.base_url = target.origin + "/api/compute/v1";
+    config.compute_peer = compute_peer;
+    compute_token = target.token;
+    config.local_model = false;
+    config.api_key_env.clear();
+    config.api_key_file.clear();
+    const std::string peer_model = info["compute_model"].as_string();
+    if (!peer_model.empty()) config.model = peer_model;
+    log("compute: using " + compute_peer + " / " + config.model);
   }
 
   ToolRegistry registry;
@@ -1614,6 +1714,7 @@ int main(int argc, char** argv) {
 
     Agent agent(config, http, registry, env, runtime_log, say, policy, secrets,
                 budget);
+    if (!compute_token.empty()) agent.set_compute_token(compute_token);
     ServerOptions server;
     server.port = serve_port;
     server.https = serve_tls;
@@ -1632,6 +1733,17 @@ int main(int argc, char** argv) {
     server.ui = console_ui;
     server.mesh = mesh;
     server.allow_peer_turns = peer_turns;
+    server.share_compute = share_compute;
+    server.desktop = desktop;
+    server.has_compute_fallback = have_compute_fallback;
+    server.compute_fallback = compute_fallback;
+    if (desktop) {
+      server.open_url = [runtime_log](const std::string& url) {
+        if (!open_desktop_url(url)) {
+          runtime_log("desktop: browser launch failed; open the logged URL manually");
+        }
+      };
+    }
     home_tile.deeplink_port = serve_port;
     server.home_tile = home_tile;
     const int server_result = run_server(server, agent, session, options, registry,
@@ -1661,6 +1773,7 @@ int main(int argc, char** argv) {
 
   Agent agent(config, http, registry, env, runtime_log, say, policy, secrets,
               budget);
+  if (!compute_token.empty()) agent.set_compute_token(compute_token);
   const int answer_result = agent.run(prompt, options) ? 0 : 1;
 #if defined(PS5H_LOCAL_MODEL)
   if (config.local_model) {

@@ -26,6 +26,9 @@ jobs:
       - name: Build
         run: make
 
+      - name: Desktop bundle
+        run: make desktop-bundle
+
       - name: Test
         run: make test
 
@@ -64,6 +67,9 @@ jobs:
 
       - name: Build with warnings as errors
         run: make -j4
+
+      - name: Desktop bundle
+        run: make desktop-bundle
 
       - name: Test
         run: make test

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -57,6 +58,17 @@ struct ServerOptions {
   // Whether another session may start a turn here with POST /api/peer/ask.
   // Set false to let peers see this node but never act on it.
   bool allow_peer_turns = true;
+  // Share this node's on-device model with token-authenticated peers. Off by
+  // default: a provider key is never shared, and raw model compute is a
+  // separate opt-in from peer turns.
+  bool share_compute = false;
+  // Desktop mode opens the workspace after the listener has a real port.
+  bool desktop = false;
+  std::function<void(const std::string&)> open_url;
+  // Startup --compute-peer state. The server restores this provider when a
+  // person or API call stops the route. It never contains a peer token.
+  bool has_compute_fallback = false;
+  ModelConfig compute_fallback;
 };
 
 // Serves the embedded single-page harness UI and its small JSON API. Blocks

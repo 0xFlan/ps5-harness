@@ -1,6 +1,93 @@
 #include "ps5h/platform.h"
 
 #include <cstdio>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#include <shellapi.h>
+#endif
+
+#if !defined(_WIN32) && !defined(PS5H_PS5_TARGET)
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+namespace {
+
+#if !defined(_WIN32) && !defined(PS5H_PS5_TARGET)
+// Run one launcher without a shell, so a token containing shell punctuation is
+// passed as a single argv entry. Returns false only when exec itself failed.
+bool run_launcher(const char* program, const std::vector<std::string>& args) {
+  const pid_t pid = ::fork();
+  if (pid < 0) return false;
+  if (pid == 0) {
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 2);
+    argv.push_back(const_cast<char*>(program));
+    for (const std::string& arg : args) {
+      argv.push_back(const_cast<char*>(arg.c_str()));
+    }
+    argv.push_back(nullptr);
+    ::execvp(program, argv.data());
+    ::_exit(127);
+  }
+  // Do not wait for the browser to exit: a fresh Chrome/Chromium process stays
+  // alive for the whole session. Give exec a moment to fail, then treat a still
+  // running launcher as success and leave it detached.
+  for (int attempt = 0; attempt < 30; ++attempt) {
+    int status = 0;
+    const pid_t result = ::waitpid(pid, &status, WNOHANG);
+    if (result == pid) return WIFEXITED(status) && WEXITSTATUS(status) != 127;
+    if (result < 0) return false;
+    ::usleep(10000);
+  }
+  return true;
+}
+#endif
+
+}  // namespace
+
+bool open_desktop_url(const std::string& url) {
+#if defined(PS5H_PS5_TARGET)
+  (void)url;
+  return false;
+#elif defined(_WIN32)
+  // Chrome and Edge accept --app; fall back to the default browser. The URL is
+  // quoted as one argument, so & in the token query is not split.
+  const std::string quoted = "\"" + url + "\"";
+  const char* browsers[] = {"chrome.exe", "msedge.exe"};
+  for (const char* browser : browsers) {
+    const HINSTANCE result = ShellExecuteA(
+        nullptr, "open", browser, ("--app=" + quoted).c_str(), nullptr,
+        SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) > 32) return true;
+  }
+  const HINSTANCE result = ShellExecuteA(nullptr, "open", url.c_str(), nullptr,
+                                         nullptr, SW_SHOWNORMAL);
+  return reinterpret_cast<INT_PTR>(result) > 32;
+#elif defined(__APPLE__)
+  const std::string app = "--app=" + url;
+  if (::access("/Applications/Google Chrome.app", F_OK) == 0) {
+    if (run_launcher("open", {"-na", "Google Chrome", "--args", app})) {
+      return true;
+    }
+  }
+  if (::access("/Applications/Microsoft Edge.app", F_OK) == 0) {
+    if (run_launcher("open", {"-na", "Microsoft Edge", "--args", app})) {
+      return true;
+    }
+  }
+  return run_launcher("open", {url});
+#else
+  const std::string app = "--app=" + url;
+  for (const char* browser : {"google-chrome", "chromium", "chromium-browser",
+                              "microsoft-edge"}) {
+    if (run_launcher(browser, {app})) return true;
+  }
+  return run_launcher("xdg-open", {url});
+#endif
+}
 
 bool ps5h_replace_file(const char* source, const char* destination) {
 #if defined(_WIN32)
