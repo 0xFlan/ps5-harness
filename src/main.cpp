@@ -632,8 +632,8 @@ void print_usage() {
       "  --max-depth <n>      Maximum delegate nesting depth (default 2, 0 disables)\n"
       "  --plan               Read-only planning mode (no writes, edits, downloads or HTTP)\n"
       "  --mission <file>     Run a bounded JSON mission (sequential steps and/or swarms)\n"
-      "  --serve <port>       Serve the browser chat UI and tool API on the LAN\n"
-      "  --serve-tls <port>   Also serve the browser UI over HTTPS\n"
+      "  --serve <port>       Serve the token-protected API; browser UI unless --desktop\n"
+      "  --serve-tls <port>   Also serve that listener over HTTPS\n"
       "  --tls-cert <file>    PEM certificate/chain for --serve-tls\n"
       "  --tls-key <file>     PEM private key for --serve-tls\n"
       "  --ui                 Alias for --serve 8787\n"
@@ -647,7 +647,7 @@ void print_usage() {
       "  --no-peer-turns      Let peers see this node but refuse their turns\n"
       "  --share-compute      Share the on-device model with token-authenticated peers\n"
       "  --compute-peer <n>   Use peer <n>'s shared on-device model for this node's turns\n"
-      "  --desktop            Use the native desktop workspace root (app backend)\n"
+      "  --desktop            Native desktop backend: workspace root and API only\n"
       "  --session <file>     Persist the conversation to this JSON file\n"
       "  --context-chars <n>  Transcript budget before compaction (default 120000)\n"
       "  --web-shell <file>   Console web-app shell for the home-screen tile\n"
@@ -1728,6 +1728,7 @@ int main(int argc, char** argv) {
     server.tls_cert = tls_cert;
     server.tls_key = tls_key;
     server.plan_mode = plan_mode;
+    server.native_desktop = desktop;
     server.context_chars = context_chars;
     server.http = http;
     server.ui = console_ui;

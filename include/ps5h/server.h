@@ -43,6 +43,9 @@ struct ServerOptions {
   std::string tls_cert;
   std::string tls_key;
   bool plan_mode = false;
+  // The native desktop backend exposes only the API. It does not serve the
+  // console HTML or its browser assets.
+  bool native_desktop = false;
   std::size_t context_chars = 120000;
   // Used only for the local ShadowMountPlus registration API and the embedded
   // home-screen tile. It is empty in tests that do not need a network client.

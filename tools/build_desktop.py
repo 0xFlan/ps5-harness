@@ -12,6 +12,7 @@ starts. There is no browser launcher, WebView or Electron runtime.
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import shutil
 import stat
@@ -129,6 +130,45 @@ def stage_macos(backend: Path, gui: Path, output: Path) -> Path:
     return app
 
 
+WINDOWS_DLL_PATTERNS = (
+    "libcurl-*.dll",
+    "libssl-*.dll",
+    "libcrypto-*.dll",
+    "libgcc_s_*.dll",
+    "libstdc++-*.dll",
+    "libwinpthread-*.dll",
+    "libbrotli*.dll",
+    "libidn2-*.dll",
+    "libpsl-*.dll",
+    "libssh2-*.dll",
+    "libz-*.dll",
+    "libzstd.dll",
+    "libunistring-*.dll",
+    "libiconv-*.dll",
+    "libintl-*.dll",
+)
+
+
+def windows_runtime_dirs(gui: Path) -> list[Path]:
+    candidates: list[Path] = []
+    for name in ("MSYSTEM_PREFIX", "MINGW_PREFIX"):
+        value = os.environ.get(name)
+        if value:
+            candidates.append(Path(value) / "bin")
+    for executable in ("g++", "x86_64-w64-mingw32-g++"):
+        found = shutil.which(executable)
+        if found:
+            candidates.append(Path(found).parent)
+    candidates.append(gui.parent)
+    found_dirs: list[Path] = []
+    for candidate in candidates:
+        if candidate in found_dirs:
+            continue
+        if any(candidate.glob("*.dll")):
+            found_dirs.append(candidate)
+    return found_dirs
+
+
 def stage_windows(backend: Path, gui: Path, output: Path) -> Path:
     folder = output / "PS5 Harness"
     if folder.exists():
@@ -136,6 +176,20 @@ def stage_windows(backend: Path, gui: Path, output: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     copy_binary(gui, folder / "PS5 Harness.exe")
     copy_binary(backend, folder / "ps5-harness.exe")
+
+    copied_dlls: set[str] = set()
+    for runtime in windows_runtime_dirs(gui):
+        for pattern in WINDOWS_DLL_PATTERNS:
+            for dll in runtime.glob(pattern):
+                if dll.name not in copied_dlls and dll.is_file():
+                    copy_binary(dll, folder / dll.name)
+                    copied_dlls.add(dll.name)
+
+    runtime_note = (
+        "The MinGW runtime and curl/OpenSSL DLLs are copied beside the exe.\r\n"
+        if copied_dlls
+        else "Keep the MinGW runtime and curl/OpenSSL DLLs on PATH.\r\n"
+    )
     write_text(
         folder / "README.txt",
         "PS5 Harness for Windows\r\n"
@@ -148,8 +202,8 @@ def stage_windows(backend: Path, gui: Path, output: Path) -> Path:
         "Electron. Pass extra harness options to PS5 Harness.exe on the command\r\n"
         "line if needed.\r\n"
         "\r\n"
-        "It still needs the MinGW-w64 runtime and the curl/OpenSSL DLLs on PATH.\r\n"
-        "No PlayStation 5 is required.\r\n",
+        + runtime_note
+        + "No PlayStation 5 is required.\r\n",
     )
     return folder
 

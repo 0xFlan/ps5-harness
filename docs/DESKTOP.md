@@ -9,8 +9,9 @@ browser, a WebView, Electron or HTML.
 
 The window starts a local `ps5-harness` backend as a child process. The window
 talks to that backend over a token-protected loopback JSON API. The backend is
-the same harness used by the console and by `--serve`; it owns the model,
-tools, skills, roots, sessions, peers and LAN compute.
+the same harness code used by the console and by `--serve`; it owns the model,
+tools, skills, roots, sessions, peers and LAN compute. In desktop mode the
+listener binds to loopback and does not serve the HTML workspace.
 
 ## Build
 
@@ -27,14 +28,15 @@ This builds the native window and the harness backend, then stages:
 Build requirements:
 
 - macOS: Xcode Command Line Tools; the system AppKit framework.
-- Windows: MSYS2 MinGW-w64, curl and OpenSSL. The window uses user32, gdi32
-  and comctl32.
+- Windows: MSYS2 MinGW-w64, `mingw-w64-x86_64-curl` and
+  `mingw-w64-x86_64-openssl`. The window uses user32, gdi32 and comctl32.
 - Linux: `libgtk-3-dev`, `pkg-config`, curl and OpenSSL development files.
 
 The staging script uses only the Python standard library. It copies the two
-executables and writes the platform bundle. It does not bundle Homebrew, MSYS2,
-curl, OpenSSL or GTK; those stay system dependencies. The binary is dynamically
-linked.
+executables and writes the platform bundle. It does not bundle Homebrew, MSYS2
+or GTK. macOS and Linux use their system curl/OpenSSL/GTK libraries. On Windows,
+run `make desktop-bundle` from an MSYS2 MINGW64 shell; the stager also copies the
+MinGW runtime plus the curl and OpenSSL DLLs beside `PS5 Harness.exe`.
 
 ## First run
 
@@ -120,12 +122,19 @@ to the node that issued them; use this only on a trusted LAN.
 
 - The app is not code-signed, notarized or auto-updated.
 - macOS and Windows need their system libraries. Linux needs GTK3 at runtime.
+  The Windows bundle includes its MinGW, curl and OpenSSL DLLs when built in
+  MSYS2.
 - The native window has chat, activity, tools, peers, compute and model
-  inspection. The browser page still exists for the PS5 console and remote
-  clients; the desktop app does not open or embed it.
-- The macOS window was checked locally with an AppKit snapshot. Windows is
-  compile-tested and staged in CI; no Windows desktop session was available
-  for a live window check. Linux GTK is compile-checked and built by CI; no
-  Linux desktop session was available for a live window check.
+  inspection. The PS5/remote `--serve` listener still serves the embedded
+  browser workspace; the desktop app does not open or embed it.
+- A desktop backend is started with `--desktop`. It binds its API to
+  `127.0.0.1`, returns `404` for `/`, `/index.html`, `/favicon.ico` and
+  `/tile-icon.png`, and does not print a browser URL or token. It keeps the
+  token-protected `/api/*` JSON routes that the native window needs.
+- The macOS window was checked locally with an AppKit snapshot. The Windows
+  executable was linked locally as a PE32+ GUI binary and its imports were
+  checked; no Windows desktop session was available for a live window check.
+  Linux GTK was linked and its `--smoke` path ran against the backend; no Linux
+  desktop session was available for a live window check.
 - PS5 hardware remains a separate target. This bundle does not replace the
   console package.

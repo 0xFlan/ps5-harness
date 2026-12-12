@@ -215,7 +215,7 @@ Useful flags:
 | `--skills <dir>` | Sets the skills directory. |
 | `--ui-shot` | Prints one console-driver frame and exits. |
 | `--ui-flow <file>` | Runs a bounded console-driver flow file and exits. |
-| `--desktop` | Uses the stable desktop workspace root. The native app starts the backend this way. |
+| `--desktop` | Uses the stable desktop workspace root and API-only mode. The native app starts the backend this way; it does not serve the browser page. |
 | `--share-compute` | Offers this node's on-device model to authenticated peers. Needs `--local-model`. |
 | `--compute-peer <name>` | Routes this node's model calls through a configured peer's shared model. |
 
@@ -232,15 +232,17 @@ or second app. Run `make desktop-bundle` to build the window and stage it under
 The desktop app does not use a browser, WebView, HTML or Electron. It starts a
 local `ps5-harness` backend and talks to the harness JSON API. The full harness
 is still present: tools, skills, missions, peers, local model, sessions and the
-same path and URL policy.
+same path and URL policy. The desktop backend answers the HTML page routes with
+`404`; the browser workspace is only for the PS5/remote `--serve` surface.
 
 The backend defaults to a workspace at `$HOME/.ps5h/workspace` (or the Windows
 profile equivalent) when no roots are configured. The native window has
 Workspace, Activity, Tools, Compute and Model sections, with mouse and keyboard
 controls.
 
-The binaries remain dynamically linked to system curl/OpenSSL, and the local
-model needs the pinned llama.cpp archives at build time. See
+The macOS and Linux binaries use system curl/OpenSSL. The Windows bundle also
+copies its MinGW, curl and OpenSSL DLLs beside the app when built in MSYS2. The
+local model needs the pinned llama.cpp archives at build time. See
 [`docs/DESKTOP.md`](docs/DESKTOP.md) for packaging, first-run and platform
 limits.
 
@@ -1094,9 +1096,11 @@ a console performance result. The pass removed the temporary key file.
   compute, but it can use a peer's shared compute. Rest-mode resume is
   POSIX-only.
 - The desktop window is native: AppKit on macOS, Win32 on Windows and GTK3 on
-  Linux. It is unsigned, dynamically linked to system curl/OpenSSL, and does
-  not bundle a model. The browser workspace remains the PS5 console surface;
-  the desktop app does not open or embed it. See
+  Linux. It is unsigned, uses the platform's curl/OpenSSL libraries, and does
+  not bundle a model. The Windows bundle includes its runtime DLLs. The browser
+  workspace remains the PS5 console and remote `--serve` surface; the desktop
+  app does not open or embed it. A desktop backend returns `404` for `/` and
+  the browser assets, and logs no browser URL. See
   [`docs/DESKTOP.md`](docs/DESKTOP.md).
 - The console validation covers one direct model turn and a runtime switch, not
   a full console swarm. Run your own bounded mission before relying on swarm

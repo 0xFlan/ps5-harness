@@ -153,7 +153,7 @@ int wait_for_server(int port) {
 }
 
 int child_server(int port, int discovery_port, const std::string& token,
-                 const std::string& network_gate) {
+                 const std::string& network_gate, bool native_desktop = false) {
 #if defined(_WIN32)
   std::freopen("NUL", "w", stderr);
 #else
@@ -209,6 +209,7 @@ int child_server(int port, int discovery_port, const std::string& token,
   server.model = "stub";
   server.policy = policy;
   server.context_chars = 8000;
+  server.native_desktop = native_desktop;
   server.http = http;
   server.share_compute = true;
   // One console surface, as the harness creates for --serve.
@@ -619,6 +620,50 @@ int main() {
   }
   assert(exited);
 #endif
-  std::printf("server_test: ok (port %d)\n", port);
+
+  // A desktop backend uses --desktop. It must keep the JSON API but refuse the
+  // browser page and its assets, even on loopback.
+  const int native_port = free_port();
+  const int native_discovery_port = free_udp_port();
+  const std::string native_token = "native-desktop-token-0123456789";
+#if defined(_WIN32)
+  std::thread native_thread([&]() {
+    child_server(native_port, native_discovery_port, native_token, network_gate,
+                 true);
+  });
+#else
+  const pid_t native_child = ::fork();
+  assert(native_child >= 0);
+  if (native_child == 0) {
+    _exit(child_server(native_port, native_discovery_port, native_token,
+                       network_gate, true));
+  }
+#endif
+  assert(wait_for_server(native_port) == 0);
+  const std::string native_page = request(native_port, "GET", "/", "");
+  assert(native_page.find("404 Not Found") != std::string::npos);
+  assert(body_of(native_page).find("native desktop backend") != std::string::npos);
+  assert(native_page.find("<!doctype html>") == std::string::npos);
+  assert(request(native_port, "GET", "/tile-icon.png", "").find("404 Not Found") !=
+         std::string::npos);
+  assert(request(native_port, "GET", "/api/health", native_token)
+             .find("200 OK") != std::string::npos);
+  assert(request(native_port, "POST", "/api/shutdown", native_token)
+             .find("200 OK") != std::string::npos);
+#if defined(_WIN32)
+  native_thread.join();
+#else
+  bool native_exited = false;
+  for (int i = 0; i < 50; ++i) {
+    const pid_t result = ::waitpid(native_child, &status, WNOHANG);
+    if (result == native_child) {
+      native_exited = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  assert(native_exited);
+#endif
+  std::printf("server_test: ok (port %d, native=%d)\n", port, native_port);
   return 0;
 }

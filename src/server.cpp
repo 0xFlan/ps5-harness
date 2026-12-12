@@ -1060,6 +1060,16 @@ void handle_connection(net::Socket fd, Shared* shared) {
   const std::size_t query = path.find('?');
   if (query != std::string::npos) path.resize(query);
 
+  // The native desktop backend speaks JSON only. A desktop launch must not
+  // serve an HTML page, even on loopback; --serve without --desktop keeps the
+  // PS5/remote browser workspace unchanged.
+  const bool browser_asset = path == "/" || path == "/index.html" ||
+                             path == "/favicon.ico" || path == "/tile-icon.png";
+  if (shared->options.native_desktop && browser_asset) {
+    respond(fd, 404, "application/json", "{\"error\":\"native desktop backend\"}\n");
+    net::close_socket(fd);
+    return;
+  }
   if (path == "/" || path == "/index.html") {
     respond(fd, 200, "text/html; charset=utf-8", web_ui_html());
     net::close_socket(fd);
@@ -1839,7 +1849,8 @@ SSL_CTX* make_tls_context(const ServerOptions& options, LogFn log) {
   return context;
 }
 
-net::Socket open_listener(int requested_port, int* actual_port, std::string* error) {
+net::Socket open_listener(int requested_port, int* actual_port, std::string* error,
+                          bool loopback_only = false) {
   const net::Socket listener = ::socket(AF_INET, SOCK_STREAM, 0);
   if (!net::valid(listener)) {
     *error = "cannot create socket";
@@ -1848,7 +1859,7 @@ net::Socket open_listener(int requested_port, int* actual_port, std::string* err
   net::set_reuseaddr(listener);
   sockaddr_in address{};
   address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_ANY);
+  address.sin_addr.s_addr = htonl(loopback_only ? INADDR_LOOPBACK : INADDR_ANY);
   address.sin_port = htons(static_cast<unsigned short>(requested_port));
   if (::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) {
     *error = "cannot bind port " + std::to_string(requested_port);
@@ -1993,7 +2004,8 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
 
   int port = options.port;
   std::string bind_error;
-  net::Socket listener = open_listener(options.port, &port, &bind_error);
+  net::Socket listener = open_listener(options.port, &port, &bind_error,
+                                       options.native_desktop);
   if (!net::valid(listener)) {
     log("serve: " + bind_error);
     return 1;
@@ -2008,7 +2020,8 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
       net::close_socket(listener);
       return 1;
     }
-    tls_listener = open_listener(options.https_port, &https_port, &bind_error);
+    tls_listener = open_listener(options.https_port, &https_port, &bind_error,
+                                 options.native_desktop);
     if (!net::valid(tls_listener)) {
       log("serve: HTTPS " + bind_error);
       SSL_CTX_free(tls_context);
@@ -2098,16 +2111,24 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
   }
 
   const std::string ip = local_address();
-  log("browser UI listening on 0.0.0.0:" + std::to_string(port) +
-      (options.plan_mode ? " (plan/read-only mode)" : " (full toolset)"));
-  if (net::valid(tls_listener)) {
-    log("browser UI TLS listening on 0.0.0.0:" + std::to_string(https_port));
+  if (options.native_desktop) {
+    log("desktop API listening on 127.0.0.1:" + std::to_string(port) +
+        (options.plan_mode ? " (plan/read-only mode)" : " (full toolset)"));
+    if (net::valid(tls_listener)) {
+      log("desktop API TLS listening on 127.0.0.1:" + std::to_string(https_port));
+    }
+  } else {
+    log("browser UI listening on 0.0.0.0:" + std::to_string(port) +
+        (options.plan_mode ? " (plan/read-only mode)" : " (full toolset)"));
+    if (net::valid(tls_listener)) {
+      log("browser UI TLS listening on 0.0.0.0:" + std::to_string(https_port));
+    }
+    std::fprintf(stderr,
+                 "\n  PS5 Harness UI: http://%s:%d/?token=%s\n"
+                 "  Token is the only credential; keep it off untrusted networks.\n\n",
+                 ip.c_str(), port, options.token.c_str());
   }
-  std::fprintf(stderr,
-               "\n  PS5 Harness UI: http://%s:%d/?token=%s\n"
-               "  Token is the only credential; keep it off untrusted networks.\n\n",
-               ip.c_str(), port, options.token.c_str());
-  if (net::valid(tls_listener)) {
+  if (!options.native_desktop && net::valid(tls_listener)) {
     std::fprintf(stderr, "  PS5 Harness UI (HTTPS): https://%s:%d/?token=%s\n\n",
                  ip.c_str(), https_port, options.token.c_str());
   }
@@ -2175,7 +2196,8 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
 
     int new_port = port;
     std::string error;
-    net::Socket new_listener = open_listener(port, &new_port, &error);
+    net::Socket new_listener = open_listener(port, &new_port, &error,
+                                             shared->options.native_desktop);
     if (!net::valid(new_listener)) {
       shared->log("serve: resume rebind failed: " + error);
       return false;
@@ -2184,7 +2206,8 @@ int run_server(const ServerOptions& options, Agent& agent, ChatSession& session,
     int new_https_port = https_port;
     net::Socket new_tls_listener = net::kInvalid;
     if (tls_context != nullptr) {
-      new_tls_listener = open_listener(https_port, &new_https_port, &error);
+      new_tls_listener = open_listener(https_port, &new_https_port, &error,
+                                       shared->options.native_desktop);
       if (!net::valid(new_tls_listener)) {
         shared->log("serve: HTTPS resume rebind failed: " + error);
         close_listener(&new_listener);
