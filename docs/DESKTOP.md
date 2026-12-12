@@ -129,7 +129,8 @@ the mesh. Do not expose the listener to the public internet.
 - The desktop window belongs to the browser. Closing it stops the window, not
   necessarily the harness process; stop the harness process from the terminal
   that started it.
-- Windows and Linux launchers are tested by staging and syntax checks. Actual
-  window behaviour still depends on the installed browser.
+- Windows and Linux launchers come from the same staging script, but this
+  machine has no Windows or Linux runtime check for them. Actual window
+  behaviour still depends on the installed browser.
 - PS5 hardware remains a separate target. This bundle does not replace the
   console package.
