@@ -31,7 +31,7 @@ command-line run can call peers with `peer_ask`, but nothing can call it back.
 | PlayStation 5 (payload) | Supported. Same code and build as the console release. |
 | macOS | Supported. Built and tested on this host. |
 | Linux (x86_64 or ARM) | Supported. Built and tested on the CI runner. |
-| Windows 10/11 (x64) | Supported. Built with MinGW-w64; the `windows-latest` CI job is set up to build and test it, including a two-node loopback turn. |
+| Windows 10/11 (x64) | Supported. Built with MinGW-w64 and verified on the `windows-latest` CI runner, including a two-node loopback turn. |
 
 The Windows build is native: it uses Winsock and `WSAPoll`, not Cygwin or a
 POSIX emulation layer. Build it from the MSYS2 MINGW64 shell with `make`.
@@ -271,7 +271,7 @@ and `peer_discover` stay, because they only read.
 | `/api/node`, `/api/peers`, `/api/peers/probe` | `server_test` |
 | Full peer turn through `/api/peer/ask` | `server_test` (stub model) |
 | Two live harness processes on one host | Verified 2026-12-12: node A listed node B across loopback and got `answer from node B` through `peer_ask` (16 tokens, 1 step). Transcript below. |
-| Windows two-node loopback | The `windows-latest` CI job runs `tools/peer_smoke.py`: node A lists node B, `peer_ask` returns `answer from node B`, and node B reports `platform: windows`. First result pending. |
+| Windows two-node loopback | Verified in `windows-latest` CI with `tools/peer_smoke.py`: node A listed node B, `peer_ask` returned `answer from node B`, and node B reported `platform: windows`. |
 | PS5 to Mac with real hardware | Not yet run. Record it in `docs/CONSOLE-REPORT.md` before you claim it. |
 
 Live two-process check on one host (2026-12-12, `build dev`):
