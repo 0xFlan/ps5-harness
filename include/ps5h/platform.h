@@ -2,8 +2,12 @@
 
 // Small POSIX-to-Windows layer for the host harness. This header is force
 // included on Windows builds, so every translation unit sees the same socket
-// type, path helpers and file shims. On macOS, Linux and the PS5 it is empty:
-// the native code paths stay exactly as they were.
+// type, path helpers and file shims. On macOS, Linux and the PS5 only the
+// portable replace helper is visible; the native code paths stay as they were.
+
+// Replace a file atomically. POSIX rename() replaces an existing destination;
+// Windows MoveFileEx needs MOVEFILE_REPLACE_EXISTING to do the same.
+bool ps5h_replace_file(const char* source, const char* destination);
 
 #if defined(_WIN32)
 

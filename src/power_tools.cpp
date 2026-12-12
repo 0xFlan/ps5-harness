@@ -1,3 +1,4 @@
+#include "ps5h/platform.h"
 #include "ps5h/power_tools.h"
 
 #include <dirent.h>
@@ -166,7 +167,7 @@ void register_power_tools(ToolRegistry& registry, const PowerToolContext& contex
       if (destination_exists && !arguments["overwrite"].as_bool(false)) {
         return refuse("destination exists; pass overwrite=true to replace it");
       }
-      if (::rename(source.c_str(), destination.c_str()) != 0) {
+      if (!ps5h_replace_file(source.c_str(), destination.c_str())) {
         return failure("rename", errno);
       }
       return Json(source + " -> " + destination);

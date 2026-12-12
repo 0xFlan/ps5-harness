@@ -1,9 +1,19 @@
 #include "ps5h/platform.h"
 
+#include <cstdio>
+
+bool ps5h_replace_file(const char* source, const char* destination) {
+#if defined(_WIN32)
+  return MoveFileExA(source, destination,
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+  return ::rename(source, destination) == 0;
+#endif
+}
+
 #if defined(_WIN32)
 
 #include <cctype>
-#include <cstdio>
 #include <string>
 #include <vector>
 

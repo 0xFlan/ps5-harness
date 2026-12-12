@@ -1,3 +1,5 @@
+#include "ps5h/platform.h"
+
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -451,7 +453,7 @@ void register_builtin_tools(ToolRegistry& registry, const BuiltinContext& contex
         unlink(temporary.c_str());
         return Json("cannot write edit: " + temporary);
       }
-      if (std::rename(temporary.c_str(), path.c_str()) != 0) {
+      if (!ps5h_replace_file(temporary.c_str(), path.c_str())) {
         unlink(temporary.c_str());
         return Json("cannot replace: " + path);
       }

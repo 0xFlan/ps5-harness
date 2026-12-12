@@ -1,4 +1,5 @@
 #include "ps5h/core.h"
+#include "ps5h/platform.h"
 #include "ps5h/policy.h"
 #include "ps5h/sha256.h"
 
@@ -286,7 +287,7 @@ DownloadFn make_download_client() {
         return result;
       }
     }
-    if (std::rename(part.c_str(), request.path.c_str()) != 0) {
+    if (!ps5h_replace_file(part.c_str(), request.path.c_str())) {
       result.error = "cannot rename into place: " + request.path;
       return result;
     }
