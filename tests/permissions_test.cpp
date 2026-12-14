@@ -149,6 +149,9 @@ void test_sandbox_modes() {
 }
 
 void test_smart_approval_classifies() {
+  assert(!shell_command_is_risky("ls"));
+  assert(shell_command_is_risky("rm -rf build"));
+  if (!platform_has_sandbox()) return;
   PermissionSettings settings = settings_for(".", SandboxMode::WorkspaceWrite);
   settings.approvals = ApprovalPolicy::Smart;
   PermissionManager permissions(settings);
@@ -199,7 +202,7 @@ void test_denied_and_timed_out_approvals() {
   ApprovalDecision denied_decision;
   std::thread denied_worker([&denied, &denied_decision] {
     denied_decision = denied.authorize_tool(
-        "shell", Json::parse("{\"command\":\"echo denied\"}"));
+        "fs_write", Json::parse("{\"path\":\"./denied\",\"content\":\"x\"}"));
   });
   assert(wait_for_pending(denied));
   const Json pending = denied.pending_approval();
@@ -219,7 +222,7 @@ void test_denied_and_timed_out_approvals() {
     return out;
   });
   const ApprovalDecision timeout_decision = timed.authorize_tool(
-      "shell", Json::parse("{\"command\":\"echo timeout\"}"));
+      "fs_write", Json::parse("{\"path\":\"./timeout\",\"content\":\"x\"}"));
   assert(!timeout_decision.allowed);
   assert(timeout_decision.timed_out);
 }

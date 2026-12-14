@@ -47,6 +47,15 @@ bool has_executable(const std::string& name) {
   }
   return false;
 }
+
+bool bwrap_usable() {
+  // A bwrap binary is not enough. Some hosts and CI runners install it while
+  // user namespaces are disabled, so every command fails at startup. Probe the
+  // exact namespace operation once and report no backend when it is refused.
+  static const bool usable =
+      std::system("bwrap --ro-bind / / -- /bin/true >/dev/null 2>&1") == 0;
+  return usable;
+}
 #endif
 
 [[maybe_unused]] std::string escape_sbpl(const std::string& value) {
@@ -401,7 +410,8 @@ std::string sandbox_backend_name() {
 #elif defined(__APPLE__)
   return executable("/usr/bin/sandbox-exec") ? "macos-seatbelt" : "macos-none";
 #elif defined(__linux__)
-  return has_executable("bwrap") ? "linux-bubblewrap" : "linux-none";
+  return has_executable("bwrap") && bwrap_usable() ? "linux-bubblewrap"
+                                                   : "linux-none";
 #else
   return "host-none";
 #endif
@@ -413,7 +423,7 @@ bool sandbox_backend_available() {
 #elif defined(__APPLE__)
   return executable("/usr/bin/sandbox-exec");
 #elif defined(__linux__)
-  return has_executable("bwrap");
+  return has_executable("bwrap") && bwrap_usable();
 #else
   return false;
 #endif
