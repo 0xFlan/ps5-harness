@@ -323,7 +323,8 @@ int main() {
   assert(listed.rows[0].updated > 0);
   const std::string meta = desktop_session_meta(listed.rows[0]);
   assert(meta.find("1 turn") != std::string::npos);
-  assert(meta.find("UTC") != std::string::npos);
+  assert(meta.find(" turn · ") != std::string::npos);
+  assert(!meta.empty() && meta.back() == 'Z');
   assert(desktop_session_directory(listed.rows[0]) ==
          canonical_text(workspace));
 
