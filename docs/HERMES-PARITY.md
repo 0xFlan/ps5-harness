@@ -71,12 +71,12 @@ call returns `tool error: ...` to the model and never runs.
 | Timed-out approval produces a tool error and no execution | Broker timeout test; handler count stays zero; model sees `timed out` | Covered on host |
 | Non-interactive run with approvals required denies | Agent gate test with `interactive=false`; handler count stays zero | Covered on host |
 | Smart policy classifies commands | `ls` is allowed; `rm -rf` requires an approval | Covered on host |
-| Approval state and resolution reach the UI | `permissions_test` checks the pending `id`, `risky` field, denial and timeout; `server_test` checks `/api/state.sandbox` and the `/api/approval` endpoint; page HTML has the modal and request path | Covered on host |
+| Approval state and resolution reach the UI | A live stub turn opened the browser modal for `fs_write`. Deny returned a tool error and left the file absent; approve wrote the file. `permissions_test` checks the pending `id`, `risky`, denial and timeout; `server_test` checks `/api/state.sandbox` and `/api/approval` | Covered on host |
 | Sandbox and policy are visible | `/api/state.sandbox`, native status line, console fields and browser status pill | Covered on host |
 | macOS desktop smoke under read-only | `PS5Harness --smoke --sandbox read-only` prints `sandbox=read-only` | Covered on macOS |
 | macOS desktop smoke under workspace-write | `PS5Harness --smoke --sandbox workspace-write` prints `sandbox=workspace-write` | Covered on macOS |
 | PS5 degrades honestly | No OS backend; UI label says `unsandboxed`; approvals still gate destructive tools; shell needs `--sandbox full-access --allow-unsandboxed-shell` | Code covered; hardware not run |
-| Windows refusal path | `shell` returns a clear error; no restricted-token sandbox is implemented | Code path only |
+| Windows refusal path | `shell` returns a clear error; no restricted-token sandbox is implemented. The permission and Win32 desktop sources pass a MinGW-w64 syntax check | Code covered; full Windows build not run |
 | Linux bubblewrap | bwrap read-only and workspace-write profiles are implemented | Code only |
 
 ## Next gaps
@@ -97,11 +97,12 @@ These paths were not run in this work:
 
 - A physical PS5, including the packaged title launch.
 - A physical controller or console microphone.
-- A Windows build on this Mac. The Windows source path was not executed here.
+- A full Windows build on this Mac. The permission and Win32 desktop sources
+  pass MinGW-w64 `-fsyntax-only`; the full executable was not built or run.
 - The Linux bubblewrap profiles on a Linux host.
 - A live macOS or Linux desktop approval dialog with a person at the keyboard.
-- Browser approval by a human. The page, state and endpoint were tested; the
-  modal was not clicked in a live pending approval.
+- A person clicking the browser approval buttons. The live modal and the
+  approve/deny API path were tested.
 - A real LAN peer turn with the new permission layer.
 
 The host suite, macOS bundle smoke runs in both modes, and the PS5 package build

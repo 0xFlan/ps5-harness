@@ -36,6 +36,13 @@ denies. If the modal is not answered before the timeout, the waiting tool gets
 an error and does not run. The page polls `/api/state` for the pending request
 and resolves it through `/api/approval`.
 
+![Approval dialog](screenshots/ps5-approval.png)
+
+A live stub turn displayed this modal. The approval test then denied the
+request through `/api/approval`; the model received
+`tool error: approval was denied by the user` and the file was absent. A second
+run approved the request and the file was written.
+
 ## Controller map
 
 The browser reads the controller connected to the device that runs the page.
@@ -105,9 +112,10 @@ The console driver uses the same button meanings for `screen_press`.
 - The same passes found no failed resource requests.
 - `make test` and the PS5 cross build are the regression checks for the page
   source and the package.
-- The access-control pass loaded the page with `workspace-write` and `smart`,
-  checked the status pill, and checked that the approval modal starts hidden.
-  The modal has not been clicked by a person in a live pending approval.
+- The access-control pass loaded the page with `workspace-write` and `manual`,
+  checked the status pill, and opened a live pending `fs_write` approval. A
+  deny left the file absent; an approve wrote it. The buttons were resolved
+  through the same API path, not clicked by a person.
 
 The save tools are registered only in the PS5 build, so they appear in the
 Tools panel on the console and not in a host screenshot. See
