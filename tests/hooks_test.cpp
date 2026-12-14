@@ -51,8 +51,11 @@ PermissionSettings settings_for(const std::string& workspace, SandboxMode mode,
   settings.approvals = approvals;
   settings.network = false;
   settings.interactive = false;
-  // Windows has no OS sandbox; the explicit permissions-only fallback must be
-  // opted in for the hook command to run there.
+  // Windows has no OS sandbox. Its guarded shell path is full-access plus the
+  // explicit permissions-only opt-in; keep the policy under test otherwise.
+#if defined(_WIN32)
+  if (mode != SandboxMode::ReadOnly) settings.mode = SandboxMode::FullAccess;
+#endif
   settings.allow_unsandboxed_shell = true;
   settings.approval_timeout_ms = 200;
   return settings;
