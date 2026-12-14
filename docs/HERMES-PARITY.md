@@ -77,7 +77,7 @@ call returns `tool error: ...` to the model and never runs.
 | macOS desktop smoke under workspace-write | `PS5Harness --smoke --sandbox workspace-write` prints `sandbox=workspace-write` | Covered on macOS |
 | PS5 degrades honestly | No OS backend; UI label says `unsandboxed`; approvals still gate destructive tools; shell needs `--sandbox full-access --allow-unsandboxed-shell` | Code covered; hardware not run |
 | Windows refusal path | `shell` returns a clear error; no restricted-token sandbox is implemented. The permission and Win32 desktop sources pass a MinGW-w64 syntax check | Code covered; full Windows build not run |
-| Linux bubblewrap | bwrap read-only and workspace-write profiles are implemented. A startup probe with the real mount and network set disables the backend when namespaces are refused | Code only |
+| Linux bubblewrap | bwrap read-only and workspace-write profiles are implemented. A startup probe with the real mount and network set disables the backend when namespaces are refused | Ubuntu CI: real enforcement tests pass; no manual run |
 
 ## Next gaps
 

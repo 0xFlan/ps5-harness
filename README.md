@@ -118,7 +118,7 @@ PS5H_SANDBOX=read-only PS5H_APPROVALS=manual ./build/harness
 
 The active mode and policy appear in the browser status line, the native status
 line and the console screen. The model gets a readable tool error when an
-action is blocked. A blocked action does not run.
+action is blocked. The harness stops a blocked action before it runs.
 
 ## Models
 
@@ -160,8 +160,8 @@ cloud key and no second app. See [Run the model on the console](#run-the-model-o
 | Console | `screen_shot`, `screen_find`, `screen_focus`, `screen_press`, `screen_type`, `screen_flow` |
 | PS5 saves | `save_status`, `save_list`, `save_mount`, `save_files`, `save_read`, `save_patch`, `save_unmount` |
 
-`--plan` removes every mutating tool and MCP tool. The model cannot call a tool
-that is not in the registry.
+`--plan` keeps only read tools and removes every mutating tool and MCP tool.
+The registry lists exactly the tools available to the model.
 
 ## Configuration
 
@@ -276,10 +276,10 @@ it runs in `workspace-write` or `read-only`.
 
 The app starts a local backend and talks to its token-protected loopback API.
 Pass `--workspace /absolute/path` to open a project. Set `PS5H_WORKSPACE` when
-the launcher cannot pass arguments.
+a launcher starts the app without arguments.
 
 The desktop app has Workspace, Activity, Tools, Compute and Model sections. It
-uses the native toolkit and does not embed a browser.
+uses the native toolkit for every screen.
 
 ## Browser workspace
 
@@ -338,14 +338,14 @@ bundles build with their native toolkits.
 
 ## Documentation
 
-- [`docs/PS5-UI.md`](docs/PS5-UI.md) — screens, controller map and captured UI.
-- [`docs/DESKTOP.md`](docs/DESKTOP.md) — desktop build and packaging.
-- [`docs/LOCAL-MODEL.md`](docs/LOCAL-MODEL.md) — on-console model.
-- [`docs/PEERS.md`](docs/PEERS.md) — LAN peers and compute.
-- [`docs/PS5-SAVES.md`](docs/PS5-SAVES.md) — save workflow.
-- [`docs/SECURITY.md`](docs/SECURITY.md) — security model.
-- [`docs/HERMES-PARITY.md`](docs/HERMES-PARITY.md) — feature coverage.
-- [`docs/RELEASE.md`](docs/RELEASE.md) — release contents.
+- [`docs/PS5-UI.md`](docs/PS5-UI.md): screens, controller map and captured UI.
+- [`docs/DESKTOP.md`](docs/DESKTOP.md): desktop build and packaging.
+- [`docs/LOCAL-MODEL.md`](docs/LOCAL-MODEL.md): on-console model.
+- [`docs/PEERS.md`](docs/PEERS.md): LAN peers and compute.
+- [`docs/PS5-SAVES.md`](docs/PS5-SAVES.md): save workflow.
+- [`docs/SECURITY.md`](docs/SECURITY.md): security model.
+- [`docs/HERMES-PARITY.md`](docs/HERMES-PARITY.md): feature coverage.
+- [`docs/RELEASE.md`](docs/RELEASE.md): release contents.
 
 ## License
 
