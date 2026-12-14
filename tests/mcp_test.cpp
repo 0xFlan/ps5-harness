@@ -185,6 +185,36 @@ void test_killed_after_discovery(const std::string& fixture) {
          error.find("cannot write") != std::string::npos);
 }
 
+void test_plan_mode_gate() {
+  ToolRegistry all;
+  auto add = [&all](const std::string& name) {
+    Tool tool;
+    tool.name = name;
+    tool.description = name;
+    tool.handler = [](const Json&) { return Json("ok"); };
+    all.add(std::move(tool));
+  };
+  add("fs_read");
+  add("fs_write");
+  add("mcp_fixture_echo");
+  add("env_info");
+
+  // The built-in write tool and the MCP tool must take the same branch. The
+  // harness has no approval prompt and no shell tool, so plan mode is the only
+  // gate; this is the filter main.cpp assigns to the registry.
+  assert(!is_plan_mode_denied("fs_read"));
+  assert(is_plan_mode_denied("fs_write"));
+  assert(is_plan_mode_denied("mcp_fixture_echo"));
+  assert(!is_plan_mode_denied("env_info"));
+
+  const ToolRegistry kept = read_only_tools(all);
+  assert(kept.tools().size() == 2);
+  assert(kept.has("fs_read"));
+  assert(kept.has("env_info"));
+  assert(!kept.has("fs_write"));
+  assert(!kept.has("mcp_fixture_echo"));
+}
+
 void test_plan_mode_name() {
   assert(is_mcp_tool_name("mcp_fixture_echo"));
   assert(!is_mcp_tool_name("fs_read"));
@@ -203,6 +233,7 @@ int main(int argc, char** argv) {
   test_timeout_and_recovery(argv[1]);
   test_dead_and_missing(argv[1]);
   test_killed_after_discovery(argv[1]);
+  test_plan_mode_gate();
   test_plan_mode_name();
   std::printf("mcp_test: ok\n");
   return 0;

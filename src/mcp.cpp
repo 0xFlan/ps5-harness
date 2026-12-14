@@ -261,10 +261,6 @@ bool mcp_configs_from_json(const Json& value, std::vector<McpServerConfig>* out,
   return true;
 }
 
-bool is_mcp_tool_name(const std::string& name) {
-  return name.size() > 4 && name.compare(0, 4, "mcp_") == 0;
-}
-
 McpClient::McpClient(McpServerConfig config) : config_(std::move(config)) {}
 
 McpClient::~McpClient() { stop(); }

@@ -81,6 +81,15 @@ using EnvFn = std::function<std::string(const std::string&)>;
 // Tool names must satisfy the model API's function-name rules.
 bool valid_tool_name(const std::string& name);
 std::string sanitize_tool_name(const std::string& name);
+
+// Tool gate. This harness has no approval prompt and no shell or exec tool:
+// plan mode is the only place where a tool is withheld from the model. These
+// functions are the single gate used to build the plan-mode registry, so a
+// built-in mutating tool and an MCP tool cannot take different paths.
+bool is_mutating_tool(const std::string& name);
+bool is_mcp_tool_name(const std::string& name);
+bool is_plan_mode_denied(const std::string& name);
+ToolRegistry read_only_tools(const ToolRegistry& registry);
 std::string url_encode(const std::string& value);
 std::string clip(const std::string& value, std::size_t limit);
 

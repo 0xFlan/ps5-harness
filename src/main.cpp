@@ -128,14 +128,6 @@ std::string add_plan_mode_prompt(const std::string& base) {
          "explicitly and wait for the operator to leave plan mode.\n";
 }
 
-bool is_mutating_tool(const std::string& name) {
-  return name == "fs_write" || name == "fs_edit" || name == "fs_mkdir" ||
-         name == "fs_move" || name == "fs_delete" || name == "http_get" ||
-         name == "download" || name == "screen_press" ||
-         name == "screen_type" || name == "screen_flow" ||
-         name == "peer_ask" || name == "memory";
-}
-
 std::string default_system_prompt() {
   return
       "You are the PS5 Harness, an agent running on a jailbroken PlayStation 5.\n"
@@ -1595,14 +1587,7 @@ int main(int argc, char** argv) {
   register_console_tools(registry, console_ui);
 
   if (plan_mode) {
-    ToolRegistry read_only;
-    for (const Tool& tool : registry.tools()) {
-      if (is_mutating_tool(tool.name) || is_mcp_tool_name(tool.name)) {
-        continue;
-      }
-      read_only.add(tool);
-    }
-    registry = std::move(read_only);
+    registry = read_only_tools(registry);
     log("plan mode: read-only registry; writes, edits, downloads, HTTP, "
         "endpoints and plugins are disabled");
   } else {

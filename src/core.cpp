@@ -63,6 +63,31 @@ bool valid_tool_name(const std::string& name) {
   return true;
 }
 
+bool is_mutating_tool(const std::string& name) {
+  return name == "fs_write" || name == "fs_edit" || name == "fs_mkdir" ||
+         name == "fs_move" || name == "fs_delete" || name == "http_get" ||
+         name == "download" || name == "screen_press" ||
+         name == "screen_type" || name == "screen_flow" ||
+         name == "peer_ask" || name == "memory";
+}
+
+bool is_mcp_tool_name(const std::string& name) {
+  return name.size() > 4 && name.compare(0, 4, "mcp_") == 0;
+}
+
+bool is_plan_mode_denied(const std::string& name) {
+  return is_mutating_tool(name) || is_mcp_tool_name(name);
+}
+
+ToolRegistry read_only_tools(const ToolRegistry& registry) {
+  ToolRegistry out;
+  for (const Tool& tool : registry.tools()) {
+    if (is_plan_mode_denied(tool.name)) continue;
+    out.add(tool);
+  }
+  return out;
+}
+
 std::string sanitize_tool_name(const std::string& name) {
   std::string out;
   out.reserve(name.size());

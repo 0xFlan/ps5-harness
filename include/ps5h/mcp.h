@@ -39,10 +39,6 @@ struct McpTool {
 bool mcp_configs_from_json(const Json& value, std::vector<McpServerConfig>* out,
                            std::string* error);
 
-// MCP tools use the "mcp_" prefix. Plan mode removes them, like the other
-// mutating tools, because a server tool can change state outside the roots.
-bool is_mcp_tool_name(const std::string& name);
-
 class McpClient {
  public:
   explicit McpClient(McpServerConfig config);

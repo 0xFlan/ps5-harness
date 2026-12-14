@@ -844,7 +844,9 @@ comes back as `{"ok":false,"error":...}`.
 - Server stderr goes to the harness log, not to the protocol stream.
 - A server that is missing, exits or does not answer is reported. The rest of
   the session keeps working.
-- Plan mode removes every `mcp_` tool, like the other mutating tools.
+- The harness has no approval prompt and no shell tool. Plan mode is the only
+  tool gate. It removes every `mcp_` tool together with built-in mutating tools
+  such as `fs_write` and `peer_ask`.
 - Limits: 8 servers, 200 tools, 32-character server names, and timeouts from
   500 to 300000 ms.
 
