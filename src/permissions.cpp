@@ -58,6 +58,16 @@ bool bwrap_usable() {
                   "/bin/true >/dev/null 2>&1") == 0;
   return usable;
 }
+
+std::string bwrap_path() {
+  // run_child uses execve, which does not search PATH. Pass the absolute path
+  // of the binary that has_executable found.
+  for (const char* prefix : {"/usr/bin/", "/bin/", "/usr/local/bin/"}) {
+    const std::string path = std::string(prefix) + "bwrap";
+    if (executable(path)) return path;
+  }
+  return "bwrap";
+}
 #endif
 
 [[maybe_unused]] std::string escape_sbpl(const std::string& value) {
@@ -894,7 +904,7 @@ Json PermissionManager::run_shell(const std::string& command,
     if (!has_executable("bwrap")) {
       return blocked("Linux bubblewrap (bwrap) is not installed");
     }
-    argv = {"bwrap", "--die-with-parent", "--new-session"};
+    argv = {bwrap_path(), "--die-with-parent", "--new-session"};
     if (settings_.mode == SandboxMode::ReadOnly) {
       argv.insert(argv.end(), {"--tmpfs", "/"});
       for (const char* path : {"/usr", "/bin", "/sbin", "/lib", "/lib64",
