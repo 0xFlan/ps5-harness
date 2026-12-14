@@ -74,8 +74,74 @@ jobs:
       - name: Desktop bundle
         run: make desktop-bundle
 
-      - name: Native desktop smoke
-        run: ./build/ps5h-desktop.exe --smoke
+      - name: Check the staged runtime DLLs
+        run: |
+          set -euo pipefail
+          bundle="build/desktop/PS5 Harness"
+          test -f "$bundle/PS5 Harness.exe"
+          test -f "$bundle/ps5-harness.exe"
+          system_dlls=" advapi32.dll bcrypt.dll comctl32.dll crypt32.dll dbghelp.dll dwmapi.dll gdi32.dll imm32.dll iphlpapi.dll kernel32.dll msvcrt.dll netapi32.dll ntdll.dll ole32.dll oleaut32.dll psapi.dll secur32.dll shell32.dll shlwapi.dll ucrtbase.dll user32.dll userenv.dll version.dll winhttp.dll wininet.dll winmm.dll wldap32.dll ws2_32.dll wsock32.dll "
+          declare -A seen=()
+          queue=("$bundle/PS5 Harness.exe" "$bundle/ps5-harness.exe")
+          missing=0
+          while [ "${#queue[@]}" -gt 0 ]; do
+            binary="${queue[0]}"
+            queue=("${queue[@]:1}")
+            if [ -n "${seen[$binary]:-}" ]; then continue; fi
+            seen[$binary]=1
+            while read -r dll; do
+              [ -z "$dll" ] && continue
+              lower=$(printf '%s' "$dll" | tr '[:upper:]' '[:lower:]')
+              case "$lower" in api-ms-win-*|ext-ms-*) continue ;; esac
+              case "$system_dlls" in *" $lower "*) continue ;; esac
+              if [ -f "$bundle/$dll" ]; then
+                queue+=("$bundle/$dll")
+              else
+                echo "missing runtime DLL: $dll (needed by $(basename "$binary"))"
+                missing=1
+              fi
+            done < <(objdump -p "$binary" | sed -n 's/^[[:space:]]*DLL Name: //p')
+          done
+          test "$missing" -eq 0
+          echo "bundle DLL closure is complete: $(ls "$bundle"/*.dll | wc -l) DLLs"
+
+      - name: Staged desktop smoke with clean PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = Join-Path $env:GITHUB_WORKSPACE 'build\desktop\PS5 Harness'
+          $exe = Join-Path $bundle 'PS5 Harness.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "missing staged app: $exe" }
+          foreach ($pattern in 'libcurl-*.dll','libssl-*.dll','libcrypto-*.dll','libstdc++-*.dll','libgcc_s_*.dll','libwinpthread-*.dll') {
+            if (-not (Get-ChildItem -LiteralPath $bundle -Filter $pattern)) { throw "the bundle has no $pattern" }
+          }
+
+          # Keep the backend log in a known place, outside the checkout.
+          $env:PS5H_HOME = $env:RUNNER_TEMP
+          $log = Join-Path $env:RUNNER_TEMP '.ps5h\desktop.log'
+          Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+
+          # Only Windows' own directories stay on PATH. A DLL that the bundle
+          # does not carry can no longer come from MSYS2 or the runner.
+          $env:PATH = (@("$env:SystemRoot\System32", $env:SystemRoot, "$env:SystemRoot\System32\Wbem") -join ';')
+          foreach ($name in @('MSYSTEM','MSYSTEM_CARCH','MSYSTEM_CHOST','MSYSTEM_PREFIX','MINGW_PREFIX','MINGW_CHOST','MSYS2_PATH_TYPE','ORIGINAL_PATH')) {
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+          }
+          Write-Host "PATH=$env:PATH"
+
+          $process = Start-Process -FilePath $exe -ArgumentList '--smoke' -WorkingDirectory $bundle -PassThru
+          if (-not $process.WaitForExit(120000)) {
+            $process.Kill()
+            throw 'PS5 Harness.exe --smoke did not exit in 120 seconds'
+          }
+          $code = $process.ExitCode
+          if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 20 }
+          if ($code -ne 0) { throw "PS5 Harness.exe --smoke failed with exit code $code" }
+          if (-not (Test-Path -LiteralPath $log)) { throw "the backend did not write $log" }
+          if (-not (Select-String -LiteralPath $log -Pattern 'desktop API listening on 127\.0\.0\.1' -Quiet)) {
+            throw 'the backend did not report its loopback listener'
+          }
+          Write-Host 'staged desktop smoke passed with system PATH only'
 
       - name: Test
         run: make test

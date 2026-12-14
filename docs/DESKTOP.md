@@ -35,8 +35,11 @@ Build requirements:
 The staging script uses only the Python standard library. It copies the two
 executables and writes the platform bundle. It does not bundle Homebrew, MSYS2
 or GTK. macOS and Linux use their system curl/OpenSSL/GTK libraries. On Windows,
-run `make desktop-bundle` from an MSYS2 MINGW64 shell; the stager also copies the
-MinGW runtime plus the curl and OpenSSL DLLs beside `PS5 Harness.exe`.
+run `make desktop-bundle` from an MSYS2 MINGW64 shell. The stager reads the PE
+imports of both executables and copies every non-system DLL they need, plus the
+DLLs those DLLs import, beside `PS5 Harness.exe`. It stops with the DLL name if
+one is missing, so it cannot write a bundle that only starts with MSYS2 on
+`PATH`.
 
 ## First run
 
@@ -131,10 +134,11 @@ to the node that issued them; use this only on a trusted LAN.
   `127.0.0.1`, returns `404` for `/`, `/index.html`, `/favicon.ico` and
   `/tile-icon.png`, and does not print a browser URL or token. It keeps the
   token-protected `/api/*` JSON routes that the native window needs.
-- The macOS window was checked locally with an AppKit snapshot. The Windows
-  executable was linked locally as a PE32+ GUI binary and its imports were
-  checked; no Windows desktop session was available for a live window check.
-  Linux GTK was linked and its `--smoke` path ran against the backend; no Linux
-  desktop session was available for a live window check.
+- The macOS window was checked locally with an AppKit snapshot. In CI the
+  Windows job runs `PS5 Harness.exe --smoke` from the staged bundle with only
+  `%SystemRoot%` and `%SystemRoot%\System32` on `PATH`, so every runtime DLL
+  must come from the bundle itself. No Windows desktop session shows the
+  window yet. Linux GTK was linked and its `--smoke` path ran against the
+  backend; no Linux desktop session was available for a live window check.
 - PS5 hardware remains a separate target. This bundle does not replace the
   console package.

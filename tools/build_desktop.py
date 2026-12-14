@@ -14,8 +14,10 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
+import subprocess
 import sys
 from typing import Optional
 
@@ -149,6 +151,71 @@ WINDOWS_DLL_PATTERNS = (
 )
 
 
+# Every other imported DLL must sit beside the executable: the staged bundle
+# has to start on a Windows machine whose PATH contains only system folders.
+SYSTEM_DLLS = frozenset(
+    {
+        "advapi32.dll",
+        "bcrypt.dll",
+        "comctl32.dll",
+        "crypt32.dll",
+        "dbghelp.dll",
+        "dwmapi.dll",
+        "gdi32.dll",
+        "imm32.dll",
+        "iphlpapi.dll",
+        "kernel32.dll",
+        "msvcrt.dll",
+        "netapi32.dll",
+        "ntdll.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "psapi.dll",
+        "secur32.dll",
+        "shell32.dll",
+        "shlwapi.dll",
+        "ucrtbase.dll",
+        "user32.dll",
+        "userenv.dll",
+        "version.dll",
+        "winhttp.dll",
+        "wininet.dll",
+        "winmm.dll",
+        "wldap32.dll",
+        "ws2_32.dll",
+        "wsock32.dll",
+    }
+)
+
+
+def is_system_dll(name: str) -> bool:
+    lowered = name.lower()
+    if lowered.startswith(("api-ms-win-", "ext-ms-")):
+        return True
+    return lowered in SYSTEM_DLLS
+
+
+def pe_imports(binary: Path) -> list[str]:
+    """Return the DLL names a PE image imports, in link order."""
+    for tool in ("objdump", "x86_64-w64-mingw32-objdump", "llvm-objdump"):
+        found = shutil.which(tool)
+        if found is None:
+            continue
+        try:
+            result = subprocess.run(
+                [found, "-p", str(binary)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError:
+            continue
+        if result.returncode != 0:
+            continue
+        return re.findall(r"^\s*DLL Name:\s*(\S+)", result.stdout, re.MULTILINE)
+    return []
+
+
 def windows_runtime_dirs(gui: Path) -> list[Path]:
     candidates: list[Path] = []
     for name in ("MSYSTEM_PREFIX", "MINGW_PREFIX"):
@@ -169,6 +236,61 @@ def windows_runtime_dirs(gui: Path) -> list[Path]:
     return found_dirs
 
 
+def copy_windows_runtime(backend: Path, gui: Path, folder: Path) -> list[Path]:
+    """Copy every non-system DLL that the executables and their DLLs import."""
+    index: dict[str, Path] = {}
+    for runtime in windows_runtime_dirs(gui):
+        for dll in sorted(runtime.glob("*.dll")):
+            index.setdefault(dll.name.lower(), dll)
+
+    copied: list[Path] = []
+    missing: list[str] = []
+    seen: set[str] = set()
+    pending: list[Path] = [gui, backend]
+    parsed = 0
+    while pending:
+        binary = pending.pop(0)
+        imports = pe_imports(binary)
+        if imports:
+            parsed += 1
+        for name in imports:
+            key = name.lower()
+            if is_system_dll(name) or key in seen:
+                continue
+            source = index.get(key)
+            if source is None:
+                missing.append(name)
+                seen.add(key)
+                continue
+            destination = folder / source.name
+            if not destination.exists():
+                copy_binary(source, destination)
+                copied.append(destination)
+            seen.add(key)
+            pending.append(destination)
+
+    if parsed == 0:
+        # No PE reader on this host. Fall back to the known MinGW DLL names.
+        for runtime in windows_runtime_dirs(gui):
+            for pattern in WINDOWS_DLL_PATTERNS:
+                for dll in sorted(runtime.glob(pattern)):
+                    destination = folder / dll.name
+                    if not destination.exists():
+                        copy_binary(dll, destination)
+                        copied.append(destination)
+        print("warning: no objdump; staged the known runtime DLL names only")
+        return copied
+
+    if missing:
+        raise SystemExit(
+            "the staged Windows app cannot start: missing runtime DLLs "
+            + ", ".join(sorted(set(missing)))
+            + ". Install the MSYS2 toolchain, curl and OpenSSL packages, then"
+            " stage the bundle again."
+        )
+    return copied
+
+
 def stage_windows(backend: Path, gui: Path, output: Path) -> Path:
     folder = output / "PS5 Harness"
     if folder.exists():
@@ -177,13 +299,8 @@ def stage_windows(backend: Path, gui: Path, output: Path) -> Path:
     copy_binary(gui, folder / "PS5 Harness.exe")
     copy_binary(backend, folder / "ps5-harness.exe")
 
-    copied_dlls: set[str] = set()
-    for runtime in windows_runtime_dirs(gui):
-        for pattern in WINDOWS_DLL_PATTERNS:
-            for dll in runtime.glob(pattern):
-                if dll.name not in copied_dlls and dll.is_file():
-                    copy_binary(dll, folder / dll.name)
-                    copied_dlls.add(dll.name)
+    copied_dlls = copy_windows_runtime(backend, gui, folder)
+    print(f"  runtime DLLs: {len(copied_dlls)}")
 
     runtime_note = (
         "The MinGW runtime and curl/OpenSSL DLLs are copied beside the exe.\r\n"
