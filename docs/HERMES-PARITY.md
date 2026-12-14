@@ -76,7 +76,7 @@ call returns `tool error: ...` to the model and never runs.
 | macOS desktop smoke under read-only | `PS5Harness --smoke --sandbox read-only` prints `sandbox=read-only` | Covered on macOS |
 | macOS desktop smoke under workspace-write | `PS5Harness --smoke --sandbox workspace-write` prints `sandbox=workspace-write` | Covered on macOS |
 | PS5 degrades honestly | No OS backend; UI label says `unsandboxed`; approvals still gate destructive tools; shell needs `--sandbox full-access --allow-unsandboxed-shell` | Code covered; hardware not run |
-| Windows refusal path | `shell` returns a clear error; no restricted-token sandbox is implemented. The permission and Win32 desktop sources pass a MinGW-w64 syntax check | Code covered; full Windows build not run |
+| Windows refusal path | `shell` returns a clear error; no restricted-token sandbox is implemented. Windows CI builds the desktop bundle, runs the console tests and a staged desktop smoke | Windows CI; native window not opened by a person |
 | Linux bubblewrap | bwrap read-only and workspace-write profiles are implemented. A startup probe with the real mount and network set disables the backend when namespaces are refused | Ubuntu CI: real enforcement tests pass; no manual run |
 
 ## Next gaps
@@ -97,13 +97,13 @@ These paths were not run in this work:
 
 - A physical PS5, including the packaged title launch.
 - A physical controller or console microphone.
-- A full Windows build on this Mac. The permission and Win32 desktop sources
-  pass MinGW-w64 `-fsyntax-only`; the full executable was not built or run.
-- The Linux bubblewrap profiles on a Linux host.
+- A person operating the Windows desktop window. CI builds the bundle and
+  runs the staged smoke; the native window was not opened by a person.
 - A live macOS or Linux desktop approval dialog with a person at the keyboard.
 - A person clicking the browser approval buttons. The live modal and the
   approve/deny API path were tested.
-- A real LAN peer turn with the new permission layer.
+- A LAN peer turn between two physical machines. Windows CI runs a two-node
+  loopback peer test with network enabled.
 
 The host suite, macOS bundle smoke runs in both modes, and the PS5 package build
 are separate checks. Run `make test`, `PS5Harness --smoke` and the PS5 build
