@@ -12,6 +12,14 @@
 
 namespace ps5h {
 
+// One archived session. `cwd` is the directory the session ran in, so
+// --continue can choose the newest session for one project folder.
+struct SessionRecord {
+  std::string id;
+  std::string cwd;
+  Json messages = Json::array();
+};
+
 // Bounded on-disk archive of recent sessions. One JSON file per session holds
 // the last messages, so a later session can recall decisions without scanning
 // an unbounded history. The archive is written only through the permission
@@ -30,13 +38,19 @@ class SessionArchive {
   // Persists the last (bounded) messages for one session. A read-only run is
   // denied by the same gate as fs_write, so it leaves no archive behind.
   bool save(const std::string& session_id, const Json& messages,
-            std::string* error);
+            std::string* error, const std::string& cwd = std::string());
 
-  // Reloads the saved messages of one session. Returns false when the archive
-  // is unavailable, the id is not usable, or the record fails its bounds. The
-  // read passes the archive root guard and the per-file cap.
-  bool load(const std::string& session_id, Json* messages,
+  // Reloads one saved session with its messages and recorded cwd. Returns
+  // false when the archive is unavailable, the id is not usable, or the record
+  // fails its bounds. The read passes the archive root guard and the file cap.
+  bool load(const std::string& session_id, SessionRecord* record,
             std::string* error) const;
+
+  // Newest saved session whose recorded cwd matches. Corrupt records are
+  // skipped, so one bad file cannot block --continue. An empty cwd chooses the
+  // newest session overall.
+  bool latest(const std::string& cwd, std::string* session_id,
+              std::string* error) const;
 
   // Literal, case-insensitive search across archived messages. The scan stops
   // at max_sessions files and each file is read with a hard cap.
@@ -54,6 +68,8 @@ class SessionArchive {
     unsigned long long bytes = 0;
   };
   std::vector<Entry> entries(std::string* error) const;
+  bool read_record(const std::string& path, SessionRecord* record,
+                   std::string* error) const;
   void prune() const;
 
   std::string directory_;

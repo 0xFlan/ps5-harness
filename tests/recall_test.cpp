@@ -77,15 +77,17 @@ int main() {
 
   // A saved session reloads with the same bounded messages, and a missing or
   // malformed id leaves the output empty instead of trusting a path.
-  Json loaded;
+  SessionRecord loaded;
   assert(archive.load("sess-alpha", &loaded, &error));
-  assert(loaded.is_array() && loaded.size() == 2);
-  assert(loaded[0]["role"].as_string() == "user");
-  assert(loaded[1]["content"].as_string() == "ack alpha deploy decision");
+  assert(loaded.id == "sess-alpha");
+  assert(loaded.messages.size() == 2);
+  assert(loaded.messages[0]["role"].as_string() == "user");
+  assert(loaded.messages[1]["content"].as_string() == "ack alpha deploy decision");
   assert(!archive.load("sess-missing", &loaded, &error));
-  assert(loaded.is_array() && loaded.size() == 0);
-  assert(!error.empty());
+  assert(loaded.messages.size() == 0);
+  assert(error.find("no saved session") != std::string::npos);
   assert(!archive.load("../escape", &loaded, &error));
+  assert(error.find("invalid session id") != std::string::npos);
 
   const std::string prompt = archive.recent_prompt();
   assert(prompt.find("sess-alpha") != std::string::npos);
@@ -106,13 +108,13 @@ int main() {
   assert(!std::filesystem::exists(readonly_dir + "/sess-denied.json"));
   assert(!readonly->authorize_tool("session_archive", Json::object()).allowed);
 
-  // The archive is bounded: a record larger than the file cap is refused and
-  // old sessions are pruned to the configured count.
+  // The archive is bounded: a record whose only turn exceeds the file cap is
+  // refused, not written as an empty session. Old sessions are pruned to the
+  // configured count.
   std::string huge(9000, 'x');
-  assert(archive.save("sess-huge", conversation(huge), &error));
-  Json huge_args = Json::object();
-  huge_args["query"] = "xxxxxxxx";
-  assert(recall.handler(huge_args)["count"].as_number() == 0);
+  assert(!archive.save("sess-huge", conversation(huge), &error));
+  assert(error.find("at least one turn") != std::string::npos);
+  assert(!std::filesystem::exists(directory + "/sess-huge.json"));
   for (int i = 0; i < 8; ++i) {
     assert(archive.save("sess-" + std::to_string(i),
                         conversation("small " + std::to_string(i)), &error));

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <ctime>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -199,7 +200,7 @@ void SessionArchive::prune() const {
 }
 
 bool SessionArchive::save(const std::string& session_id, const Json& messages,
-                           std::string* error) {
+                           std::string* error, const std::string& cwd) {
   if (error != nullptr) error->clear();
   if (!enabled() || !usable_id(session_id)) {
     if (error != nullptr) *error = "session archive is unavailable";
@@ -215,10 +216,22 @@ bool SessionArchive::save(const std::string& session_id, const Json& messages,
     if (error != nullptr) *error = "cannot create the session archive";
     return false;
   }
+  Json stored = bounded_messages(messages, max_file_bytes_ / 2);
+  bool has_turn = false;
+  for (const Json& message : stored.items()) {
+    if (message["role"].as_string() != "system") has_turn = true;
+  }
+  if (!has_turn) {
+    if (error != nullptr) *error = "a session needs at least one turn";
+    return false;
+  }
   Json record = Json::object();
-  record["version"] = 1;
+  record["version"] = 2;
   record["session"] = session_id;
-  record["messages"] = bounded_messages(messages, max_file_bytes_ / 2);
+  const std::string canonical_cwd = canonical_path(cwd);
+  if (!canonical_cwd.empty()) record["cwd"] = canonical_cwd;
+  record["updated"] = static_cast<long long>(std::time(nullptr));
+  record["messages"] = std::move(stored);
   const std::string encoded = record.dump();
   if (encoded.size() > max_file_bytes_) {
     if (error != nullptr) *error = "session record exceeds the archive cap";
@@ -239,15 +252,14 @@ bool SessionArchive::save(const std::string& session_id, const Json& messages,
   return true;
 }
 
-bool SessionArchive::load(const std::string& session_id, Json* messages,
-                          std::string* error) const {
-  if (error != nullptr) error->clear();
-  if (messages != nullptr) *messages = Json::array();
-  if (!enabled() || !usable_id(session_id)) {
-    if (error != nullptr) *error = "session archive is unavailable";
+bool SessionArchive::read_record(const std::string& path,
+                                 SessionRecord* record,
+                                 std::string* error) const {
+  if (record != nullptr) *record = SessionRecord{};
+  if (record == nullptr) {
+    if (error != nullptr) *error = "no destination for the session record";
     return false;
   }
-  const std::string path = join_path(directory_, session_id + ".json");
   if (!guard_.allows(path)) {
     if (error != nullptr) *error = "session archive path is outside its root";
     return false;
@@ -257,24 +269,104 @@ bool SessionArchive::load(const std::string& session_id, Json* messages,
     if (error != nullptr) *error = "cannot read the archived session";
     return false;
   }
-  Json record;
+  Json saved;
   try {
-    record = Json::parse(text);
+    saved = Json::parse(text);
   } catch (const JsonError&) {
-    if (error != nullptr) *error = "archived session is not valid JSON";
+    if (error != nullptr) *error = "the saved session is not valid JSON";
     return false;
   }
-  if (record["session"].as_string() != session_id) {
-    if (error != nullptr) *error = "archived session id does not match";
+  const std::string id = saved["session"].as_string();
+  if (!usable_id(id)) {
+    if (error != nullptr) *error = "the saved session has an invalid id";
     return false;
   }
-  const Json& saved = record["messages"];
-  if (!saved.is_array() || saved.size() == 0) {
-    if (error != nullptr) *error = "archived session has no messages";
+  const Json& messages = saved["messages"];
+  if (!messages.is_array() || messages.size() == 0) {
+    if (error != nullptr) *error = "the saved session has no messages";
     return false;
   }
-  if (messages != nullptr) *messages = saved;
+  bool has_turn = false;
+  for (const Json& message : messages.items()) {
+    if (message["role"].as_string() != "system") has_turn = true;
+  }
+  if (!has_turn) {
+    if (error != nullptr) *error = "the saved session has no turns";
+    return false;
+  }
+  record->id = id;
+  record->cwd = canonical_path(saved["cwd"].as_string());
+  record->messages = messages;
   return true;
+}
+
+bool SessionArchive::load(const std::string& session_id, SessionRecord* record,
+                          std::string* error) const {
+  if (error != nullptr) error->clear();
+  if (record != nullptr) *record = SessionRecord{};
+  if (!enabled()) {
+    if (error != nullptr) *error = "the session archive is unavailable";
+    return false;
+  }
+  if (!usable_id(session_id)) {
+    if (error != nullptr) {
+      *error = "invalid session id '" + clip(session_id, 64) +
+               "'; use letters, digits, '-', '_' or '.'";
+    }
+    return false;
+  }
+  const std::string path = join_path(directory_, session_id + ".json");
+  SessionRecord saved;
+  std::string read_error;
+  if (!read_record(path, &saved, &read_error)) {
+    if (error != nullptr) {
+      *error = read_error == "cannot read the archived session"
+                   ? "no saved session '" + session_id + "' in " + directory_
+                   : "saved session '" + session_id + "': " + read_error;
+    }
+    return false;
+  }
+  if (saved.id != session_id) {
+    if (error != nullptr) {
+      *error = "saved session '" + session_id +
+               "' holds a different id; check the archive directory";
+    }
+    return false;
+  }
+  if (record != nullptr) *record = std::move(saved);
+  return true;
+}
+
+bool SessionArchive::latest(const std::string& cwd, std::string* session_id,
+                            std::string* error) const {
+  if (error != nullptr) error->clear();
+  if (session_id != nullptr) session_id->clear();
+  if (!enabled()) {
+    if (error != nullptr) *error = "the session archive is unavailable";
+    return false;
+  }
+  const std::string wanted =
+      cwd.empty() ? std::string() : canonical_path(cwd);
+  if (!cwd.empty() && wanted.empty()) {
+    if (error != nullptr) *error = "the current directory cannot be resolved";
+    return false;
+  }
+  std::string scan_error;
+  const std::vector<Entry> all = entries(&scan_error);
+  for (const Entry& entry : all) {
+    SessionRecord record;
+    if (!read_record(entry.path, &record, &scan_error)) continue;
+    if (!wanted.empty() && record.cwd != wanted) continue;
+    if (session_id != nullptr) *session_id = record.id;
+    return true;
+  }
+  if (error != nullptr) {
+    *error = wanted.empty()
+                 ? "no saved session in " + directory_
+                 : "no saved session for " + wanted +
+                       "; run a prompt first or use --resume <id>";
+  }
+  return false;
 }
 
 Json SessionArchive::search(const std::string& query, std::size_t limit,

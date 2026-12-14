@@ -8,9 +8,9 @@
 #include <utility>
 #include <vector>
 
-#include "ps5h/context.h"
 #include "ps5h/json.h"
 #include "ps5h/paths.h"
+#include "ps5h/resume.h"
 #include "ps5h/session.h"
 
 namespace ps5h {
@@ -186,21 +186,15 @@ Json AcpServer::respond_permission(const Json& message) {
 }
 
 std::string AcpServer::prompt_for(const std::string& cwd) const {
-  if (read_guard_.empty()) return options_.system_prompt;
   std::string root;
   if (permissions_) root = permissions_->workspace();
   const std::string target = cwd.empty() ? root : cwd;
   if (root.empty()) root = target;
-  if (root.empty() || target.empty()) return options_.system_prompt;
-  const ContextLoad context = load_context_chain(root, target, read_guard_);
-  if (context.files.empty() || context.block.empty()) {
+  if (root.empty() || target.empty() || read_guard_.empty()) {
     return options_.system_prompt;
   }
-  if (log_) {
-    log_("acp context: " + std::to_string(context.files.size()) +
-         " file(s), " + std::to_string(context.bytes) + " bytes");
-  }
-  return options_.system_prompt + context.block;
+  return prompt_with_project_context(options_.system_prompt, std::string(),
+                                     root, target, read_guard_, log_);
 }
 
 Json AcpServer::initialize(const Json& params) {
@@ -233,6 +227,10 @@ Json AcpServer::new_session(const Json& params) {
   auto state = std::make_shared<SessionState>();
   state->session = std::make_shared<ChatSession>();
   state->session->reset(prompt_for(cwd));
+  state->cwd = canonical_path(cwd);
+  if (state->cwd.empty() && permissions_) {
+    state->cwd = canonical_path(permissions_->workspace());
+  }
   state->cancel = std::make_shared<std::atomic<bool>>(false);
   Json result = Json::object();
   result["sessionId"] = state->session->id;
@@ -271,37 +269,29 @@ Json AcpServer::load_session(const Json& params) {
     error["message"] = "cwd is outside the configured workspace";
     return error;
   }
-  Json messages;
+  ChatSession restored;
+  std::string record_cwd;
   std::string load_error;
-  if (!archive_->load(id, &messages, &load_error)) {
+  const std::string root = permissions_ ? permissions_->workspace() : std::string();
+  if (!restore_archived_session(*archive_, id, options_.system_prompt,
+                                std::string(), root, read_guard_, &restored,
+                                &record_cwd, &load_error)) {
     Json error = Json::object();
     error["code"] = -32602;
     error["message"] = "cannot reload the saved session: " + load_error;
     return error;
   }
-  auto state = std::make_shared<SessionState>();
-  state->session = std::make_shared<ChatSession>();
-  const std::string prompt = prompt_for(cwd);
-  state->session->reset(prompt);
-  // Keep the saved id: the editor and the archive must name one session.
-  state->session->id = id;
-  state->session->system_prompt = prompt;
-  state->session->messages = messages;
-  if (state->session->messages[0]["role"].as_string() != "system") {
-    Json rebuilt = Json::array();
-    Json system = Json::object();
-    system["role"] = "system";
-    system["content"] = prompt;
-    rebuilt.push_back(std::move(system));
-    for (const Json& message : state->session->messages.items()) {
-      rebuilt.push_back(message);
-    }
-    state->session->messages = std::move(rebuilt);
-  } else {
-    // The current process's prompt, including project instructions and any
-    // plan-mode overlay, wins over stored text from an older run.
-    state->session->messages[0]["content"] = prompt;
+  if (!record_cwd.empty() && permissions_ &&
+      !inside_workspace(permissions_->workspace(), record_cwd)) {
+    Json error = Json::object();
+    error["code"] = -32602;
+    error["message"] =
+        "the saved session cwd is outside the configured workspace";
+    return error;
   }
+  auto state = std::make_shared<SessionState>();
+  state->session = std::make_shared<ChatSession>(std::move(restored));
+  state->cwd = record_cwd;
   state->cancel = std::make_shared<std::atomic<bool>>(false);
   {
     std::lock_guard<std::mutex> lock(sessions_mutex_);
@@ -351,7 +341,7 @@ Json AcpServer::prompt(const Json& params) {
   if (archive_) {
     std::string archive_error;
     if (!archive_->save(state->session->id, state->session->messages,
-                        &archive_error) &&
+                        &archive_error, state->cwd) &&
         log_) {
       log_("ACP session archive: " + archive_error);
     }

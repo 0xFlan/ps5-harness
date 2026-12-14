@@ -830,7 +830,7 @@ Json run_turn(Shared* shared, const std::string& message,
     std::string archive_error;
     if (!shared->options.archive->save(shared->session->id,
                                       shared->session->messages,
-                                      &archive_error)) {
+                                      &archive_error, shared->session->cwd)) {
       shared->log("session archive: " + archive_error);
     }
   }

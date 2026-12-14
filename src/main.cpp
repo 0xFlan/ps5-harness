@@ -40,6 +40,7 @@
 #include "ps5h/plugins.h"
 #include "ps5h/recon.h"
 #include "ps5h/recall.h"
+#include "ps5h/resume.h"
 #if defined(PS5H_LOCAL_MODEL)
 #include "ps5h/local_model.h"
 #endif
@@ -122,6 +123,14 @@ std::string default_node_name() {
   if (clean.size() > 40) clean.resize(40);
   return clean.empty() ? "harness" : clean;
 #endif
+}
+
+// The absolute directory this process runs in. canonical_path() returns an
+// empty string for a relative path, so resolve "." through getcwd first.
+std::string process_directory() {
+  char buffer[4096];
+  if (getcwd(buffer, sizeof buffer) == nullptr) return std::string();
+  return canonical_path(buffer);
 }
 
 std::string add_plan_mode_prompt(const std::string& base) {
@@ -679,6 +688,8 @@ void print_usage() {
       "  --compute-peer <n>   Use peer <n>'s shared on-device model for this node's turns\n"
       "  --desktop            Native desktop backend: workspace root and API only\n"
       "  --session <file>     Persist the conversation to this JSON file\n"
+      "  --resume <id>        Continue an archived session by id\n"
+      "  --continue           Continue the newest archived session for this directory\n"
       "  --workspace <dir>    Use one project folder for reads and writes\n"
       "  --context-chars <n>  Transcript budget before compaction (default 120000)\n"
       "  --web-shell <file>   Console web-app shell for the home-screen tile\n"
@@ -769,6 +780,8 @@ int main(int argc, char** argv) {
   bool ui_shot = false;
   std::string ui_flow_path;
   std::string session_path;
+  std::string resume_session;
+  bool continue_session = false;
   std::string workspace_override;
   std::size_t context_chars = 120000;
   int max_steps = 32;
@@ -951,6 +964,10 @@ int main(int argc, char** argv) {
       acp_mode = true;
     } else if (arg == "--session") {
       session_path = next("--session");
+    } else if (arg == "--resume") {
+      resume_session = next("--resume");
+    } else if (arg == "--continue") {
+      continue_session = true;
     } else if (arg == "--workspace") {
       workspace_override = next("--workspace");
     } else if (arg == "--web-shell") {
@@ -1528,6 +1545,18 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "--serve-token must be at least 16 characters\n");
     return 2;
   }
+  if (!resume_session.empty() && continue_session) {
+    std::fprintf(stderr, "--resume and --continue cannot be combined\n");
+    return 2;
+  }
+  if ((!resume_session.empty() || continue_session) &&
+      (acp_mode || serve || !mission_path.empty() || ui_shot ||
+       !ui_flow_path.empty() || !call_tool.empty() || show_tools ||
+       show_resources || list_agents || agent_info)) {
+    std::fprintf(stderr,
+                 "--resume and --continue work with a one-shot prompt only\n");
+    return 2;
+  }
   if (agent_info) {
     if (!have_profile) {
       std::fprintf(stderr, "--agent-info needs --agent <name>\n");
@@ -1817,10 +1846,13 @@ int main(int argc, char** argv) {
   // bounded and guarded like any other read; the block enters the system prompt
   // before the plan-mode overlay so a read-only run keeps its final rules.
   // ACP loads this per session from the client's cwd, so a startup load here
-  // would add the same instructions twice.
+  // would add the same instructions twice. A resumed session also builds its
+  // own context from the archived cwd, so keep the base prompt without the
+  // current directory's block.
+  const std::string prompt_base = system_prompt;
   if (!acp_mode && !write_guard.roots().empty()) {
     const ContextLoad context_files = load_context_chain(
-        write_guard.roots().front(), canonical_path("."), read_guard);
+        write_guard.roots().front(), process_directory(), read_guard);
     if (!context_files.files.empty()) {
       system_prompt += context_files.block;
       runtime_log("context: " + std::to_string(context_files.files.size()) +
@@ -1828,6 +1860,38 @@ int main(int argc, char** argv) {
     }
   }
   if (plan_mode) system_prompt = add_plan_mode_prompt(system_prompt);
+
+  // Resolve the session to reopen before any model call. An explicit id is
+  // checked when it is restored below; --continue picks the newest record for
+  // this process directory. Both fail closed, never as a fresh session.
+  std::string active_resume;
+  if (continue_session) {
+    if (!session_archive) {
+      std::fprintf(stderr, "--continue needs a session archive\n");
+      return 2;
+    }
+    std::string resume_error;
+    if (!session_archive->latest(process_directory(), &active_resume,
+                                 &resume_error)) {
+      std::fprintf(stderr, "--continue: %s\n", resume_error.c_str());
+      return 2;
+    }
+    runtime_log("continue: " + active_resume);
+  } else if (!resume_session.empty()) {
+    if (!session_archive) {
+      std::fprintf(stderr, "--resume needs a session archive\n");
+      return 2;
+    }
+    active_resume = resume_session;
+  }
+  if (!active_resume.empty() &&
+      (plan_mode || permissions->mode() == SandboxMode::ReadOnly)) {
+    std::fprintf(stderr,
+                 "--resume and --continue need workspace-write or "
+                 "full-access; read-only and plan mode cannot save the "
+                 "resumed session\n");
+    return 2;
+  }
 
   std::shared_ptr<HookRunner> hook_runner = std::make_shared<HookRunner>(
       permissions, write_guard.roots().empty() ? std::string()
@@ -2178,6 +2242,7 @@ int main(int argc, char** argv) {
     // silently retain write-capable instructions after `--plan --serve`.
     const std::string active_prompt = system_prompt;
     session.system_prompt = active_prompt;
+    session.cwd = write_guard.roots().front();
     if (session.messages.size() > 0) {
       session.messages[0]["content"] = active_prompt;
     }
@@ -2241,14 +2306,40 @@ int main(int argc, char** argv) {
   }
 
   if (prompt.empty()) {
+    if (!active_resume.empty()) {
+      std::fprintf(stderr, "--resume and --continue need a prompt to send\n");
+      return 2;
+    }
     log("no prompt supplied; usage printed");
     print_usage();
     return 2;
   }
 
+  // One-shot runs use the same session object as the server and ACP, so every
+  // prompt can be archived and reopened. A resumed session keeps its id and
+  // its saved history, then writes the new turn back to the same record.
+  ChatSession session;
+  session.context_chars = context_chars;
+  if (!active_resume.empty()) {
+    std::string resume_error;
+    if (!restore_archived_session(*session_archive, active_resume, prompt_base,
+                                  std::string(), write_guard.roots().front(),
+                                  read_guard, &session, nullptr,
+                                  &resume_error)) {
+      std::fprintf(stderr, "--resume %s: %s\n", active_resume.c_str(),
+                   resume_error.c_str());
+      return 2;
+    }
+    runtime_log("resumed " + active_resume + " (" +
+                std::to_string(session.message_count()) + " messages)");
+  } else {
+    session.reset(system_prompt);
+    session.cwd = process_directory();
+  }
+
   AgentOptions options;
   options.max_steps = max_steps;
-  options.system_prompt = system_prompt;
+  options.system_prompt = session.system_prompt;
   options.on_hook = hook_callback;
 
   Agent agent(config, http, registry, env, runtime_log, say, policy, secrets,
@@ -2262,7 +2353,32 @@ int main(int argc, char** argv) {
       });
     }
   }
-  const int answer_result = agent.run(prompt, options) ? 0 : 1;
+  std::string answer;
+  std::string send_error;
+  const bool turn_ok =
+      session.send(agent, prompt, options, &answer, &send_error);
+  if (!turn_ok && !send_error.empty()) {
+    runtime_log("turn failed: " + send_error);
+  }
+  // A failed turn can leave only the system message. Do not create a session
+  // record for it; the archive also refuses an empty session.
+  if (session_archive && turn_ok) {
+    std::string archive_error;
+    if (!session_archive->save(session.id, session.messages, &archive_error,
+                               session.cwd)) {
+      if (!active_resume.empty()) {
+        std::fprintf(stderr,
+                     "--resume: the turn was answered but the session archive "
+                     "was not updated: %s\n",
+                     archive_error.c_str());
+        return 1;
+      }
+      if (!plan_mode && permissions->mode() != SandboxMode::ReadOnly) {
+        runtime_log("session archive: " + archive_error);
+      }
+    }
+  }
+  const int answer_result = turn_ok ? 0 : 1;
 #if defined(PS5H_LOCAL_MODEL)
   if (config.local_model) {
     local_model.stop();

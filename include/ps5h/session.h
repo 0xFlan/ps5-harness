@@ -23,6 +23,9 @@ struct SessionSearchMatch {
 struct ChatSession {
   Json messages = Json::array();
   std::string id;
+  // Directory this session runs in. Archived with the session so --continue
+  // can choose the newest session for one project folder.
+  std::string cwd;
   std::string system_prompt;
   std::size_t context_chars = 120000;
   std::size_t compactions = 0;

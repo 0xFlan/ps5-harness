@@ -27,6 +27,10 @@ The harness runs on your machine. It has no project-operated backend.
 - **Recall earlier sessions.** A bounded archive records recent turns; the
   read-only `memory_recall` tool searches it when the current context is not
   enough.
+- **Resume a session.** `--continue` reopens the newest archived session for the
+  current folder; `--resume <id>` reopens one by id. Both restore the saved
+  conversation and project instructions, then write the new turn back to the
+  same record. Both need workspace-write or full-access.
 - **Run lifecycle hooks.** Configure bounded shell hooks for session start,
   user prompt, pre/post tool, stop and subagent stop. Every hook uses the same
   approvals, sandbox, cwd guard and network policy as the shell tool; plan mode

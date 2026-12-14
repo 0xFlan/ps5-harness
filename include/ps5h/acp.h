@@ -52,6 +52,7 @@ class AcpServer {
   };
   struct SessionState {
     std::shared_ptr<ChatSession> session;
+    std::string cwd;
     std::shared_ptr<std::atomic<bool>> cancel;
     std::mutex turn;
   };

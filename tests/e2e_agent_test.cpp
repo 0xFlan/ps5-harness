@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <string>
@@ -38,6 +39,7 @@
 #include "ps5h/agent.h"
 #include "ps5h/core.h"
 #include "ps5h/json.h"
+#include "ps5h/paths.h"
 #include "ps5h/policy.h"
 #include "ps5h/secrets.h"
 
@@ -107,6 +109,30 @@ struct CommandResult {
   int exit_code = -1;
   std::string output;
 };
+
+CommandResult run_command(const std::string& command);
+
+CommandResult run_command_in(const std::string& directory,
+                             const std::string& command) {
+#if defined(_WIN32)
+  return run_command("cd /d " + quote(directory) + " && " + command);
+#else
+  return run_command("cd " + quote(directory) + " && " + command);
+#endif
+}
+
+std::string read_text(const std::string& path) {
+  std::string out;
+  FILE* file = std::fopen(path.c_str(), "rb");
+  if (file == nullptr) return out;
+  char buffer[4096];
+  std::size_t got = 0;
+  while ((got = std::fread(buffer, 1, sizeof buffer, file)) > 0) {
+    out.append(buffer, got);
+  }
+  std::fclose(file);
+  return out;
+}
 
 CommandResult run_command(const std::string& command) {
   CommandResult result;
@@ -394,6 +420,90 @@ std::string final_reply(const std::string& text, long long total_tokens = 0) {
     reply["usage"] = usage;
   }
   return reply.dump();
+}
+
+// --- CLI resume fixtures -----------------------------------------------------
+
+std::string write_resume_config(const std::string& directory) {
+  Json model = Json::object();
+  model["base_url"] = "https://api.openai.com/v1";
+  model["model"] = "resume-model";
+  model["api_key_env"] = "PS5H_E2E_KEY";
+  Json roots = Json::array();
+  roots.push_back(directory);
+  Json config = Json::object();
+  config["model"] = model;
+  config["endpoints_dir"] = "";
+  config["plugins_dir"] = "";
+  config["max_steps"] = 4;
+  config["allowed_roots"] = roots;
+  config["read_roots"] = roots;
+  config["secret_env"] = Json::array();
+  config["url_policy"]["https_only"] = true;
+  config["url_policy"]["allowed_hosts"] = Json::array();
+  const std::string path = directory + "/resume-config.json";
+  write_text(path, config.dump(2));
+  return path;
+}
+
+std::string resume_command(const std::string& config,
+                           const std::string& base_url,
+                           const std::string& flags,
+                           const std::string& prompt) {
+  std::error_code ignored;
+  const std::string binary =
+      std::filesystem::absolute(harness_bin(), ignored).string();
+  std::string command = quote(binary) + " --config " + quote(config) +
+                        " --base-url " + quote(base_url) +
+                        " --test-allow-loopback-cleartext ";
+  if (!flags.empty()) command += flags + " ";
+  command += quote(prompt);
+  return command;
+}
+
+Json session_record_with(const std::string& directory,
+                         const std::string& marker) {
+  const std::string root = directory + "/.ps5h/sessions";
+  std::error_code ignored;
+  for (const auto& entry : std::filesystem::directory_iterator(root, ignored)) {
+    if (entry.path().extension() != ".json") continue;
+    const std::string text = read_text(entry.path().string());
+    if (text.find(marker) == std::string::npos) continue;
+    try {
+      return Json::parse(text);
+    } catch (const JsonError&) {
+      continue;
+    }
+  }
+  return Json();
+}
+
+// Only the conversation messages, not the system prompt: the system prompt's
+// recall list names older session topics and must not fake restored history.
+std::string conversation_text(const std::string& body) {
+  Json input;
+  try {
+    input = Json::parse(body);
+  } catch (const JsonError&) {
+    return std::string();
+  }
+  std::string out;
+  for (const Json& message : input["messages"].items()) {
+    if (message["role"].as_string() == "system") continue;
+    out += message["content"].as_string();
+    out += "\n";
+  }
+  return out;
+}
+
+std::string joined_content(const Json& record) {
+  std::string joined;
+  for (const Json& message : record["messages"].items()) {
+    if (message["role"].as_string() == "system") continue;
+    joined += message["content"].as_string();
+    joined += "\n";
+  }
+  return joined;
 }
 
 // --- tests -------------------------------------------------------------------
@@ -1363,19 +1473,170 @@ void test_local_model_no_key() {
   assert(stub.request_count() == 1);
 }
 
+// --continue picks the newest session for the process directory, not the
+// newest session overall. --resume reopens a chosen id. Every reopened turn is
+// written back to the same record, so a later resume sees the full history.
+void test_cli_continue_and_resume() {
+  const std::string directory = make_temp_dir();
+  const std::string config = write_resume_config(directory);
+
+  auto run_turn = [&](const std::string& where, const std::string& flags,
+                      const std::string& prompt, const std::string& answer) {
+    StubProvider stub({Reply{final_reply(answer)}});
+    const CommandResult result = run_command_in(
+        where, resume_command(config, stub.base_url(), flags, prompt));
+    if (result.exit_code != 0) {
+      std::fprintf(stderr, "resume CLI exited %d (%s):\n%s\n",
+                   result.exit_code, prompt.c_str(), result.output.c_str());
+    }
+    assert(result.exit_code == 0);
+    assert(stub.wait_for_requests(1, 8000));
+    assert(stub.request_count() == 1);
+    return stub.request(0).body;
+  };
+
+  run_turn(directory, "", "first prompt", "first answer");
+  run_turn(directory, "", "second prompt", "second answer");
+
+  // The second session is newer, so --continue must take it and send the
+  // earlier turn back to the provider.
+  std::string body =
+      run_turn(directory, "--continue", "third prompt", "third answer");
+  std::string sent = conversation_text(body);
+  assert(sent.find("second prompt") != std::string::npos);
+  assert(sent.find("second answer") != std::string::npos);
+  assert(sent.find("first prompt") == std::string::npos);
+
+  const Json second = session_record_with(directory, "second prompt");
+  assert(!second.is_null());
+  const std::string id = second["session"].as_string();
+  assert(!id.empty());
+
+  // A newer session in a subdirectory must not win --continue here.
+  const std::string sub = directory + "/sub";
+  std::error_code ignored;
+  std::filesystem::create_directories(sub, ignored);
+  write_text(sub + "/AGENTS.md", "SUB RESUME RULE\n");
+  run_turn(sub, "", "sub prompt", "sub answer");
+  const Json sub_record = session_record_with(directory, "sub prompt");
+  assert(!sub_record.is_null());
+  const std::string sub_id = sub_record["session"].as_string();
+  assert(sub_record["cwd"].as_string() == canonical_path(sub));
+  body = run_turn(directory, "--continue", "fourth prompt", "fourth answer");
+  sent = conversation_text(body);
+  assert(sent.find("third prompt") != std::string::npos);
+  assert(sent.find("sub prompt") == std::string::npos);
+
+  // Resuming a session from another directory takes that directory's project
+  // instructions from the record, not from the process directory.
+  body = run_turn(directory, "--resume " + sub_id, "sub resume",
+                  "sub resume answer");
+  assert(body.find("SUB RESUME RULE") != std::string::npos);
+  sent = conversation_text(body);
+  assert(sent.find("sub prompt") != std::string::npos);
+
+  // --resume restores the whole multi-turn history of the chosen record.
+  body = run_turn(directory, "--resume " + id, "fifth prompt", "fifth answer");
+  sent = conversation_text(body);
+  assert(sent.find("second prompt") != std::string::npos);
+  assert(sent.find("third prompt") != std::string::npos);
+  assert(sent.find("fourth prompt") != std::string::npos);
+  assert(sent.find("fifth prompt") != std::string::npos);
+
+  // Resume then continue: the same record must hold the union of turns.
+  body = run_turn(directory, "--continue", "sixth prompt", "sixth answer");
+  sent = conversation_text(body);
+  assert(sent.find("fifth prompt") != std::string::npos);
+  assert(sent.find("second prompt") != std::string::npos);
+  const Json after = session_record_with(directory, "sixth prompt");
+  assert(!after.is_null());
+  assert(after["session"].as_string() == id);
+  const std::string all = joined_content(after);
+  for (const char* prompt : {"second prompt", "third prompt", "fourth prompt",
+                             "fifth prompt", "sixth prompt"}) {
+    assert(all.find(prompt) != std::string::npos);
+  }
+  assert(all.find("sub prompt") == std::string::npos);
+  assert(after["cwd"].as_string() == canonical_path(directory));
+}
+
+// Unknown, deleted and corrupt ids fail closed with a clear message. A silent
+// fresh session or a model call would hide the lost history.
+void test_cli_resume_failures() {
+  const std::string directory = make_temp_dir();
+  const std::string config = write_resume_config(directory);
+  StubProvider stub({Reply{final_reply("must not run")}});
+
+  const CommandResult unknown = run_command_in(
+      directory,
+      resume_command(config, stub.base_url(), "--resume sess-missing", "fail"));
+  assert(unknown.exit_code != 0);
+  assert(unknown.output.find("no saved session") != std::string::npos);
+  assert(unknown.output.find("sess-missing") != std::string::npos);
+  assert(stub.request_count() == 0);
+
+  const CommandResult none = run_command_in(
+      directory,
+      resume_command(config, stub.base_url(), "--continue", "fail"));
+  assert(none.exit_code != 0);
+  assert(none.output.find("no saved session for") != std::string::npos);
+  assert(stub.request_count() == 0);
+
+  const std::string sessions = directory + "/.ps5h/sessions";
+  std::error_code ignored;
+  std::filesystem::create_directories(sessions, ignored);
+  write_text(sessions + "/sess-corrupt.json", "{not json");
+  const CommandResult corrupt = run_command_in(
+      directory,
+      resume_command(config, stub.base_url(), "--resume sess-corrupt", "fail"));
+  assert(corrupt.exit_code != 0);
+  assert(corrupt.output.find("not valid JSON") != std::string::npos);
+  assert(stub.request_count() == 0);
+
+  // A deleted record is reported as unknown, not as a fresh session.
+  {
+    StubProvider seed({Reply{final_reply("seed answer")}});
+    const CommandResult result = run_command_in(
+        directory, resume_command(config, seed.base_url(), "", "seed prompt"));
+    assert(result.exit_code == 0);
+    assert(seed.wait_for_requests(1, 8000));
+  }
+  const Json record = session_record_with(directory, "seed prompt");
+  assert(!record.is_null());
+  const std::string id = record["session"].as_string();
+  std::filesystem::remove(sessions + "/" + id + ".json", ignored);
+  const CommandResult deleted = run_command_in(
+      directory,
+      resume_command(config, stub.base_url(), "--resume " + id, "fail"));
+  assert(deleted.exit_code != 0);
+  assert(deleted.output.find("no saved session") != std::string::npos);
+  assert(stub.request_count() == 0);
+}
+
 // The shipped binary has no hook at all: no cleartext endpoint, no hidden flag.
 void test_production_binary_has_no_bypass() {
   StubProvider stub({Reply{"{}"}});
+  const std::string directory = make_temp_dir();
+  std::error_code ignored;
+  const std::string binary =
+      std::filesystem::absolute(production_bin(), ignored).string();
 
-  const CommandResult cleartext = run_command(production_bin() + " --base-url " + quote(stub.base_url()) +
-                                              " --prompt hello");
+  const CommandResult cleartext =
+      run_command_in(directory, quote(binary) + " --base-url " +
+                                    quote(stub.base_url()) +
+                                    " --prompt hello");
   assert(cleartext.exit_code != 0);
   assert(cleartext.output.find("URL policy") != std::string::npos);
   assert(stub.request_count() == 0);
 
-  const CommandResult flag = run_command(production_bin() + " --test-allow-loopback-cleartext --prompt hello");
+  const CommandResult flag = run_command_in(
+      directory,
+      quote(binary) + " --test-allow-loopback-cleartext --prompt hello");
   assert(flag.exit_code != 0);
   assert(flag.output.find("unknown option") != std::string::npos);
+
+  // A failed turn must not leave a system-only session record behind.
+  assert(!std::filesystem::exists(directory + "/.ps5h"));
 }
 
 }  // namespace
@@ -1390,6 +1651,10 @@ int main() {
   test_cli_round_trip();
   std::printf("local agent profile...\n");
   test_local_agent_profile();
+  std::printf("cli continue and resume...\n");
+  test_cli_continue_and_resume();
+  std::printf("cli resume failures...\n");
+  test_cli_resume_failures();
   std::printf("api key file...\n");
   test_api_key_file();
   std::printf("skill and edit tools...\n");

@@ -49,7 +49,7 @@ Target: Hermes Agent v1.0.2.
 | MCP | stdio, HTTP/SSE, auth and filters | stdio and HTTP/SSE, auth headers, session-id propagation, sampling and per-server allow/deny filters | Covered |
 | Subagents | Isolated contexts, background runs and resume | `delegate` and `swarm` with a shared budget, bounded child store and `resume_id` | Covered; `subagent_test` resumes the same child id and checks profile binding |
 | Turn control | Token streaming, interrupt and steering | SSE `/api/chat/stream`, cooperative cancel through `/api/chat/cancel`, browser Stop button, native Stop turn buttons and `DesktopClient::chat_stream` in the AppKit, Win32 and GTK3 apps | Covered |
-| Sessions | Continue, resume by id, fork and search | Persisted JSON session, auto-resume, `fork()` and `search()`; server fork and search endpoints | Covered |
+| Sessions | Continue, resume by id, fork and search | CLI `--continue` reopens the newest archived session for the current directory and `--resume <id>` reopens one by id; both restore the saved turns and project instructions and write back to the same record. The server keeps a JSON session; `fork()` and `search()` exist | Covered; `e2e_agent_test` covers newest-for-cwd, multi-turn restore, resume-then-continue and unknown, deleted and corrupt ids |
 | Memory | Cross-session recall and topic files | Bounded `MEMORY.md` and `USER.md`, session search, bounded archive and `memory_recall` | Covered; `recall_test` covers archive search and read-only refusal |
 | Hooks and automation | Lifecycle hooks, schedules and background jobs | Config-driven lifecycle hooks, one-shot missions and swarms; no scheduler daemon | Covered for hooks (`hooks_test`); schedules are Different by the no-always-on constraint |
 | Model controls | Aliases, reasoning effort and fallback chains | Runtime model switch, token and step budgets | Different: no alias table or fallback chain |
@@ -110,12 +110,17 @@ fallback. `acp_test` covers initialize with
 and without an archive, `session/new` loading an `AGENTS.md`, reloading a saved
 session with its history, streamed prompt updates, a tool call denied by
 read-only mode and the `session/request_permission` allow round trip.
+`e2e_agent_test` runs the built binary for `--continue` and `--resume`: it
+checks newest-for-cwd selection, multi-turn history, the resume-then-continue
+union, and non-zero exits for unknown, deleted and corrupt ids.
 
-Local gate on 2026-12-14: `make clean && make -j4 test` passed; a real
-`./build/harness --acp` initialize request returned the v1 capability object;
-`make desktop-bundle` and `PS5Harness --smoke` passed in read-only and
-workspace-write; the PS5 package build produced a 22,334,688-byte `eboot.bin`;
-and the new and changed sources passed MinGW `-Werror -fsyntax-only` checks.
+Local gate on 2026-12-14: `make clean && make -j4 test` passed, including the
+new CLI resume tests; the same tests failed against the saved pre-change binary
+with `unknown option: --continue`; a real `./build/harness --acp` initialize
+request returned the v1 capability object; `make desktop-bundle` and
+`PS5Harness --smoke` passed in workspace-write; the PS5 package build produced a
+22,365,664-byte `eboot.bin`; and the changed sources and tests passed MinGW
+`-Werror -fsyntax-only` checks.
 
 The PS5 package build is:
 

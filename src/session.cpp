@@ -77,6 +77,7 @@ bool usable_id(const std::string& id) {
 
 void ChatSession::reset(const std::string& prompt) {
   id = new_session_id();
+  cwd.clear();
   system_prompt = prompt;
   messages = Json::array();
   messages.push_back(system_message(prompt));
@@ -203,6 +204,7 @@ bool ChatSession::save(const std::string& path, std::string* error) const {
   Json root = Json::object();
   root["version"] = 2;
   root["id"] = id;
+  root["cwd"] = cwd;
   root["system_prompt"] = system_prompt;
   root["context_chars"] = static_cast<long long>(context_chars);
   root["compactions"] = static_cast<long long>(compactions);
@@ -249,6 +251,8 @@ bool ChatSession::load(const std::string& path, const std::string& default_promp
   }
   const std::string loaded_id = root["id"].as_string();
   if (usable_id(loaded_id)) id = loaded_id;
+  const std::string loaded_cwd = root["cwd"].as_string();
+  if (loaded_cwd.size() <= 4096) cwd = loaded_cwd;
   system_prompt = root["system_prompt"].as_string(default_prompt);
   if (!root["context_chars"].is_number()) {
     context_chars = 120000;
