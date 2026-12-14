@@ -2,9 +2,13 @@
 // network and no credentials are needed. The fixture path is argv[1] (the
 // Makefile passes build/mcp_fixture with the platform suffix).
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <chrono>
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <thread>
@@ -16,6 +20,20 @@
 using namespace ps5h;
 
 namespace {
+
+std::string make_temp_dir() {
+  char pattern[] = "/tmp/ps5h-mcp-gate-XXXXXX";
+  char* made = ::mkdtemp(pattern);
+  assert(made != nullptr);
+  return std::string(made);
+}
+
+bool file_exists(const std::string& path) {
+  FILE* file = std::fopen(path.c_str(), "rb");
+  if (file == nullptr) return false;
+  std::fclose(file);
+  return true;
+}
 
 const McpTool* find_tool(const std::vector<McpTool>& tools,
                          const std::string& name) {
@@ -185,6 +203,31 @@ void test_killed_after_discovery(const std::string& fixture) {
          error.find("cannot write") != std::string::npos);
 }
 
+void test_plan_mode_does_not_start(const std::string& fixture) {
+  const std::string root = make_temp_dir();
+  const std::string marker = root + "/started";
+  McpServerConfig config;
+  config.name = "marker";
+  config.command = fixture;
+  config.args = {"--marker", marker};
+  config.startup_timeout_ms = 3000;
+
+  std::vector<std::shared_ptr<McpClient>> clients;
+  const std::size_t skipped =
+      start_mcp_servers({config}, true, &clients, LogFn{});
+  assert(skipped == 0);
+  assert(clients.empty());
+  assert(!file_exists(marker));  // no child process, so no marker file
+
+  const std::size_t started =
+      start_mcp_servers({config}, false, &clients, LogFn{});
+  assert(started == 1);
+  assert(clients.size() == 1);
+  assert(file_exists(marker));
+  assert(clients[0]->tools().size() == 3);
+  clients.clear();
+}
+
 void test_plan_mode_gate() {
   ToolRegistry all;
   auto add = [&all](const std::string& name) {
@@ -233,6 +276,7 @@ int main(int argc, char** argv) {
   test_timeout_and_recovery(argv[1]);
   test_dead_and_missing(argv[1]);
   test_killed_after_discovery(argv[1]);
+  test_plan_mode_does_not_start(argv[1]);
   test_plan_mode_gate();
   test_plan_mode_name();
   std::printf("mcp_test: ok\n");

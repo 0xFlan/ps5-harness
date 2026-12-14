@@ -19,7 +19,7 @@ not as good as Hermes yet.
 | Scheduled tasks | Natural language and cron jobs, pause, resume, delivery | One-shot missions only | Missing |
 | Subagents | Up to 10, isolated context and terminal, resume after a crash | `delegate` and `swarm`, depth 2, shared budget, no resume | Partial |
 | Code execution | Sandboxed Python that calls tools over RPC | None | Missing |
-| MCP | stdio and HTTP servers, tool filters, sampling | stdio servers, startup handshake, `tools/list`, `tools/call`, per-server timeouts, plan-mode exclusion (the only tool gate). No HTTP transport, filters or sampling. | Covered (stdio) |
+| MCP | stdio and HTTP servers, tool filters, sampling | stdio servers, startup handshake, `tools/list`, `tools/call`, per-server timeouts, plan-mode exclusion (servers are not started; the only tool gate). No HTTP transport, filters or sampling. | Covered (stdio) |
 | Messaging | Telegram, Discord, Slack, WhatsApp, Signal, email and more | Native desktop, console UI and token HTTP API only | Missing |
 | Web and browser | Web search and browser automation with several backends | `http_get` and `download` only | Partial |
 | Voice, vision, image, TTS | Voice mode, wake word, image input, image generation, ten TTS providers | None | Missing |

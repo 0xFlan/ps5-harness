@@ -109,8 +109,9 @@ extern "C" int __wrap_fcntl(int fd, int cmd, ...) {
   }
 
   if (cmd == F_SETFD && (argument & FD_CLOEXEC) != 0) {
-    // A title never execs another program; accepting CLOEXEC is safe and is
-    // what curl needs before it will connect.
+    // The real F_SETFD is refused here. Accept the flag because callers such
+    // as curl only need the call to succeed; MCP reads its exec error pipe
+    // with a timeout, so an inherited write end cannot block startup.
     errno = 0;
     return 0;
   }

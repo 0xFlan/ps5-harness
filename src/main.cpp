@@ -1541,23 +1541,17 @@ int main(int argc, char** argv) {
   register_power_tools(registry, power);
   register_peer_tools(registry, mesh);
 
-  // MCP servers are opt-in. A server that fails to start is reported and
-  // skipped; the rest of the session keeps working.
+  // MCP servers are opt-in. Plan mode does not start them at all; a full-mode
+  // server that fails to start is reported and skipped, and the rest of the
+  // session keeps working.
   std::vector<std::shared_ptr<McpClient>> mcp_clients;
-  for (const McpServerConfig& entry : mcp_configs) {
-    auto client = std::make_shared<McpClient>(entry);
-    std::string mcp_error;
-    if (!client->start(&mcp_error)) {
-      runtime_log("mcp '" + entry.name + "': " + mcp_error);
-      continue;
-    }
-    mcp_clients.push_back(std::move(client));
-  }
+  const std::size_t mcp_servers =
+      start_mcp_servers(mcp_configs, plan_mode, &mcp_clients, runtime_log);
   const std::size_t mcp_tools =
       register_mcp_tools(registry, mcp_clients, runtime_log);
-  if (!mcp_configs.empty()) {
-    runtime_log("mcp: " + std::to_string(mcp_clients.size()) +
-                " server(s), " + std::to_string(mcp_tools) + " tool(s)");
+  if (!mcp_configs.empty() && !plan_mode) {
+    runtime_log("mcp: " + std::to_string(mcp_servers) + " server(s), " +
+                std::to_string(mcp_tools) + " tool(s)");
   }
 
   // The console driver is created before the listener so one surface is shared

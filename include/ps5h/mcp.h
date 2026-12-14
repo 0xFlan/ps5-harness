@@ -89,6 +89,15 @@ class McpClient {
   long long pid_ = 0;
 };
 
+// Starts each configured server only in full mode. In plan mode no child
+// process is created at all, so a configured server cannot act while the agent
+// is planning. A failed server is logged and skipped. Returns the number of
+// servers that started.
+std::size_t start_mcp_servers(const std::vector<McpServerConfig>& configs,
+                              bool plan_mode,
+                              std::vector<std::shared_ptr<McpClient>>* clients,
+                              const LogFn& log);
+
 // Adds one namespaced tool per discovered MCP tool, in the form
 // mcp_<server>_<tool>. Later duplicates get a numeric suffix.
 std::size_t register_mcp_tools(

@@ -21,6 +21,7 @@
 #include <windows.h>
 #include <io.h>
 #else
+#include <poll.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -364,8 +365,18 @@ bool McpClient::spawn(std::string* error) {
   ::close(in_pipe[0]);
   ::close(out_pipe[1]);
   ::close(err_pipe[1]);
+  // A successful exec closes the write end, so the parent sees EOF at once.
+  // Some hosts accept FD_CLOEXEC without setting it (the PS5 console layer
+  // does); the server then keeps the write end open. Use a short bounded wait
+  // so a started server cannot block its own startup.
   int child_error = 0;
-  const ssize_t got = ::read(err_pipe[0], &child_error, sizeof child_error);
+  ssize_t got = -1;
+  struct pollfd error_ready {
+    err_pipe[0], POLLIN, 0
+  };
+  if (::poll(&error_ready, 1, 500) > 0) {
+    got = ::read(err_pipe[0], &child_error, sizeof child_error);
+  }
   ::close(err_pipe[0]);
   if (got == static_cast<ssize_t>(sizeof child_error)) {
     int status = 0;
@@ -659,6 +670,30 @@ Json McpClient::call_tool(const std::string& tool, const Json& arguments,
     return result;
   }
   return result;
+}
+
+std::size_t start_mcp_servers(
+    const std::vector<McpServerConfig>& configs, bool plan_mode,
+    std::vector<std::shared_ptr<McpClient>>* clients, const LogFn& log) {
+  clients->clear();
+  if (configs.empty()) return 0;
+  if (plan_mode) {
+    if (log) {
+      log("mcp: " + std::to_string(configs.size()) +
+          " server(s) not started in plan mode");
+    }
+    return 0;
+  }
+  for (const McpServerConfig& config : configs) {
+    auto client = std::make_shared<McpClient>(config);
+    std::string error;
+    if (!client->start(&error)) {
+      if (log) log("mcp '" + config.name + "': " + error);
+      continue;
+    }
+    clients->push_back(std::move(client));
+  }
+  return clients->size();
 }
 
 std::size_t register_mcp_tools(

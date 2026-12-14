@@ -72,11 +72,20 @@ int main(int argc, char** argv) {
   bool die = false;
   bool hang = false;
   bool die_after_init = false;
+  std::string marker;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--die") die = true;
     if (arg == "--hang") hang = true;
     if (arg == "--die-after-init") die_after_init = true;
+    if (arg == "--marker" && i + 1 < argc) marker = argv[++i];
+  }
+  if (!marker.empty()) {
+    FILE* file = std::fopen(marker.c_str(), "wb");
+    if (file != nullptr) {
+      std::fputs("started\n", file);
+      std::fclose(file);
+    }
   }
   if (die) return 0;
 #if defined(_WIN32)
