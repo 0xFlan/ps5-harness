@@ -296,6 +296,7 @@ bool SessionArchive::read_record(const std::string& path,
   }
   record->id = id;
   record->cwd = canonical_path(saved["cwd"].as_string());
+  record->updated = static_cast<long long>(saved["updated"].as_number());
   record->messages = messages;
   return true;
 }
@@ -364,9 +365,43 @@ bool SessionArchive::latest(const std::string& cwd, std::string* session_id,
     *error = wanted.empty()
                  ? "no saved session in " + directory_
                  : "no saved session for " + wanted +
-                       "; run a prompt first or use --resume <id>";
+                       "; run a prompt first, or use --list-sessions "
+                       "and --resume <id>";
   }
   return false;
+}
+
+std::vector<SessionSummary> SessionArchive::list(std::size_t limit,
+                                                 std::string* error) const {
+  if (error != nullptr) error->clear();
+  std::vector<SessionSummary> out;
+  if (!enabled()) {
+    if (error != nullptr) *error = "the session archive is unavailable";
+    return out;
+  }
+  if (limit == 0) limit = 50;
+  limit = std::min<std::size_t>(limit, 100);
+  std::string scan_error;
+  const std::vector<Entry> all = entries(&scan_error);
+  for (const Entry& entry : all) {
+    if (out.size() >= limit) break;
+    SessionRecord record;
+    if (!read_record(entry.path, &record, &scan_error)) continue;
+    SessionSummary summary;
+    summary.id = record.id;
+    summary.cwd = record.cwd;
+    summary.title = first_user_text(record.messages);
+    for (char& c : summary.title) {
+      if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+    }
+    summary.title = clip(summary.title, 80);
+    summary.updated = record.updated > 0 ? record.updated : entry.modified;
+    for (const Json& message : record.messages.items()) {
+      if (message["role"].as_string() == "user") ++summary.turns;
+    }
+    out.push_back(std::move(summary));
+  }
+  return out;
 }
 
 Json SessionArchive::search(const std::string& query, std::size_t limit,

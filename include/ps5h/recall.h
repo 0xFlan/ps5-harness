@@ -17,7 +17,18 @@ namespace ps5h {
 struct SessionRecord {
   std::string id;
   std::string cwd;
+  long long updated = 0;
   Json messages = Json::array();
+};
+
+// One row for --list-sessions and the browser history column. `title` is the
+// first user line, clipped to one line; `turns` counts user messages.
+struct SessionSummary {
+  std::string id;
+  std::string cwd;
+  std::string title;
+  std::size_t turns = 0;
+  long long updated = 0;
 };
 
 // Bounded on-disk archive of recent sessions. One JSON file per session holds
@@ -51,6 +62,11 @@ class SessionArchive {
   // newest session overall.
   bool latest(const std::string& cwd, std::string* session_id,
               std::string* error) const;
+
+  // Newest-first summaries, at most `limit` records. Corrupt records are
+  // skipped so one bad file cannot hide the rest of the list.
+  std::vector<SessionSummary> list(std::size_t limit,
+                                   std::string* error) const;
 
   // Literal, case-insensitive search across archived messages. The scan stops
   // at max_sessions files and each file is read with a hard cap.

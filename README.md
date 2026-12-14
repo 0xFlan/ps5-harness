@@ -28,9 +28,12 @@ The harness runs on your machine. It has no project-operated backend.
   read-only `memory_recall` tool searches it when the current context is not
   enough.
 - **Resume a session.** `--continue` reopens the newest archived session for the
-  current folder; `--resume <id>` reopens one by id. Both restore the saved
-  conversation and project instructions, then write the new turn back to the
-  same record. Both need workspace-write or full-access.
+  current folder; `--resume <id>` reopens one by id. `--list-sessions` prints the
+  saved ids newest first, with turn count, update time and directory. The resume
+  flags restore the saved conversation and project instructions, then write the
+  new turn back to the same record. They need workspace-write or full-access.
+  The browser workspace lists saved conversations in its left column and opens
+  one on click.
 - **Run lifecycle hooks.** Configure bounded shell hooks for session start,
   user prompt, pre/post tool, stop and subagent stop. Every hook uses the same
   approvals, sandbox, cwd guard and network policy as the shell tool; plan mode

@@ -1,6 +1,7 @@
 #include "ps5h/server.h"
 
 #include "ps5h/recall.h"
+#include "ps5h/resume.h"
 
 #include "ps5h/console_ui.h"
 #include "ps5h/net.h"
@@ -2137,6 +2138,135 @@ void handle_connection(net::Socket fd, Shared* shared) {
       body["id"] = id;
       respond_json(fd, 200, body);
     }
+    net::close_socket(fd);
+    return;
+  }
+
+  // Saved conversations for the sidebar. Newest first, with the directory,
+  // user-turn count and update time. Reading the list never waits for a turn.
+  if (path == "/api/sessions") {
+    if (request.method != "GET") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    std::string active_id;
+    {
+      std::unique_lock<std::mutex> lock(shared->chat, std::try_to_lock);
+      if (lock.owns_lock()) active_id = shared->session->id;
+    }
+    Json rows = Json::array();
+    if (shared->options.archive) {
+      std::string list_error;
+      const std::vector<SessionSummary> saved =
+          shared->options.archive->list(50, &list_error);
+      for (const SessionSummary& row : saved) {
+        Json item = Json::object();
+        item["id"] = row.id;
+        item["title"] = row.title;
+        item["cwd"] = row.cwd;
+        item["turns"] = static_cast<long long>(row.turns);
+        item["updated"] = row.updated;
+        item["active"] = row.id == active_id;
+        rows.push_back(std::move(item));
+      }
+    }
+    Json body = Json::object();
+    body["ok"] = true;
+    body["sessions"] = rows;
+    respond_json(fd, 200, body);
+    net::close_socket(fd);
+    return;
+  }
+
+  // Reopen one saved conversation in the live server session. It uses the same
+  // bounded loader as the CLI and ACP, and the archived directory rebuilds the
+  // project instructions. The next turn saves the union under the same id.
+  if (path == "/api/sessions/open") {
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    Json input;
+    try {
+      input = Json::parse(request.body);
+    } catch (const JsonError& failure) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = std::string("invalid JSON: ") + failure.what();
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    const std::string id = input["id"].as_string();
+    if (id.empty()) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "session id is required";
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    if (!shared->options.archive || shared->options.read_guard.empty() ||
+        shared->options.resume_base_prompt.empty()) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "session restore is not configured";
+      respond_json(fd, 503, body);
+      net::close_socket(fd);
+      return;
+    }
+    std::unique_lock<std::mutex> lock(shared->chat, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "a turn is already running";
+      respond_json(fd, 409, body);
+      net::close_socket(fd);
+      return;
+    }
+    ChatSession restored;
+    std::string restored_cwd;
+    std::string restore_error;
+    if (!restore_archived_session(
+            *shared->options.archive, id, shared->options.resume_base_prompt,
+            shared->options.resume_suffix, shared->options.workspace_root,
+            shared->options.read_guard, &restored, &restored_cwd,
+            &restore_error)) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = restore_error;
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    if (!restored_cwd.empty() &&
+        !shared->options.read_guard.allows(restored_cwd)) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] =
+          "the saved session directory is outside the configured read roots";
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    *shared->session = std::move(restored);
+    refresh_metadata(shared);
+    Json messages = Json::array();
+    for (const Json& message : shared->session->messages.items()) {
+      if (message["role"].as_string() == "system") continue;
+      Json item = Json::object();
+      item["role"] = message["role"].as_string();
+      item["content"] = message["content"].as_string();
+      messages.push_back(std::move(item));
+    }
+    Json body = Json::object();
+    body["ok"] = true;
+    body["id"] = shared->session->id;
+    body["cwd"] = restored_cwd;
+    body["messages"] = messages;
+    respond_json(fd, 200, body);
     net::close_socket(fd);
     return;
   }

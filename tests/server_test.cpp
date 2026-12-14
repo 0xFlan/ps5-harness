@@ -26,6 +26,7 @@
 #include "ps5h/core.h"
 #include "ps5h/json.h"
 #include "ps5h/policy.h"
+#include "ps5h/recall.h"
 #include "ps5h/secrets.h"
 #include "ps5h/server.h"
 #include "ps5h/session.h"
@@ -233,6 +234,31 @@ int child_server(int port, int discovery_port, const std::string& token,
                                                           checkpoint_guard);
   assert(server.checkpoints->valid());
   server.session_path = checkpoint_dir + "/session.json";
+  // Saved conversations for the sidebar and for reopening. Seed one record
+  // before the listener starts so the list route has a stable row.
+  server.archive = std::make_shared<SessionArchive>(
+      checkpoint_dir + "/sessions", server.permissions);
+  server.resume_base_prompt = "server test";
+  server.workspace_root = checkpoint_dir;
+  server.read_guard = checkpoint_guard;
+  {
+    Json seed = Json::array();
+    Json seeded_system = Json::object();
+    seeded_system["role"] = "system";
+    seeded_system["content"] = "server test";
+    seed.push_back(seeded_system);
+    Json seeded_user = Json::object();
+    seeded_user["role"] = "user";
+    seeded_user["content"] = "archived probe";
+    seed.push_back(seeded_user);
+    Json seeded_answer = Json::object();
+    seeded_answer["role"] = "assistant";
+    seeded_answer["content"] = "archived answer";
+    seed.push_back(seeded_answer);
+    std::string seed_error;
+    assert(server.archive->save("sess-server-archive", seed, &seed_error,
+                                checkpoint_dir));
+  }
   server.native_desktop = native_desktop;
   server.http = http;
   server.share_compute = true;
@@ -635,6 +661,44 @@ int main() {
   const Json search_json = Json::parse(body_of(session_search));
   assert(search_json["matches"].size() > 0);
   assert(history_json["messages"].size() == 3);  // system, user, assistant
+
+  // The sidebar lists saved conversations, and one can be reopened with its
+  // stored turns. The list row carries the directory, user-turn count and
+  // update time; the open reply carries the restored transcript.
+  const std::string sessions_reply = request(port, "GET", "/api/sessions", token);
+  assert(sessions_reply.find("200 OK") != std::string::npos);
+  const Json sessions_json = Json::parse(body_of(sessions_reply));
+  bool found_archive = false;
+  std::string archived_cwd;
+  for (const Json& row : sessions_json["sessions"].items()) {
+    if (row["id"].as_string() != "sess-server-archive") continue;
+    found_archive = true;
+    archived_cwd = row["cwd"].as_string();
+    assert(row["turns"].as_number() == 1);
+    assert(row["updated"].as_number() > 0);
+    assert(row["title"].as_string() == "archived probe");
+    assert(!row["active"].as_bool(true));
+  }
+  assert(found_archive);
+  assert(!archived_cwd.empty());
+  const std::string open_reply =
+      request(port, "POST", "/api/sessions/open", token,
+              "{\"id\":\"sess-server-archive\"}");
+  assert(open_reply.find("200 OK") != std::string::npos);
+  const Json open_json = Json::parse(body_of(open_reply));
+  assert(open_json["ok"].as_bool(false));
+  assert(open_json["id"].as_string() == "sess-server-archive");
+  assert(open_json["cwd"].as_string() == archived_cwd);
+  assert(open_json["messages"].size() == 2);
+  assert(open_json["messages"].items()[0]["content"].as_string() ==
+         "archived probe");
+  assert(open_json["messages"].items()[1]["content"].as_string() ==
+         "archived answer");
+  const std::string missing_open =
+      request(port, "POST", "/api/sessions/open", token,
+              "{\"id\":\"sess-not-there\"}");
+  assert(missing_open.find("400") != std::string::npos);
+  assert(missing_open.find("no saved session") != std::string::npos);
 
   // A peer session runs a full turn through the same agent and session as a
   // browser turn. The reply must name this node and carry the answer.

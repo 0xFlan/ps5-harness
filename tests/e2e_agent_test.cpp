@@ -1544,6 +1544,9 @@ void test_cli_continue_and_resume() {
   assert(sent.find("fifth prompt") != std::string::npos);
 
   // Resume then continue: the same record must hold the union of turns.
+  // Make the newest record's mtime later than the subdirectory one so the
+  // list order below is deterministic on a one-second timestamp resolution.
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
   body = run_turn(directory, "--continue", "sixth prompt", "sixth answer");
   sent = conversation_text(body);
   assert(sent.find("fifth prompt") != std::string::npos);
@@ -1558,6 +1561,34 @@ void test_cli_continue_and_resume() {
   }
   assert(all.find("sub prompt") == std::string::npos);
   assert(after["cwd"].as_string() == canonical_path(directory));
+
+  // --list-sessions prints the newest rows first with the id, user turns,
+  // update time and directory each session ran in.
+  std::error_code listing_error;
+  const std::string binary = quote(
+      std::filesystem::absolute(harness_bin(), listing_error).string());
+  const CommandResult listing = run_command_in(
+      directory,
+      binary + " --config " + quote(config) + " --list-sessions");
+  assert(listing.exit_code == 0);
+  const std::string& shown = listing.output;
+  for (const char* header : {"ID", "TURNS", "UPDATED", "DIRECTORY"}) {
+    assert(shown.find(header) != std::string::npos);
+  }
+  const std::size_t id_pos = shown.find(id);
+  assert(id_pos != std::string::npos);
+  const std::size_t sub_pos = shown.find(sub_id);
+  assert(sub_pos != std::string::npos);
+  assert(id_pos < sub_pos);
+  assert(shown.find(canonical_path(directory)) != std::string::npos);
+  assert(shown.find(canonical_path(sub)) != std::string::npos);
+  const std::string line =
+      shown.substr(id_pos, shown.find('\n', id_pos) - id_pos);
+  assert(line.find('Z') != std::string::npos);
+  std::size_t turns_pos = id.size();
+  while (turns_pos < line.size() && line[turns_pos] == ' ') ++turns_pos;
+  assert(turns_pos < line.size());
+  assert(line[turns_pos] == '5');  // second, third, fourth, fifth, sixth
 }
 
 // Unknown, deleted and corrupt ids fail closed with a clear message. A silent
@@ -1573,6 +1604,7 @@ void test_cli_resume_failures() {
   assert(unknown.exit_code != 0);
   assert(unknown.output.find("no saved session") != std::string::npos);
   assert(unknown.output.find("sess-missing") != std::string::npos);
+  assert(unknown.output.find("--list-sessions") != std::string::npos);
   assert(stub.request_count() == 0);
 
   const CommandResult none = run_command_in(

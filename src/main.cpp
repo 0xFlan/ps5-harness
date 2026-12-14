@@ -690,6 +690,7 @@ void print_usage() {
       "  --session <file>     Persist the conversation to this JSON file\n"
       "  --resume <id>        Continue an archived session by id\n"
       "  --continue           Continue the newest archived session for this directory\n"
+      "  --list-sessions      List saved sessions (id, turns, updated, directory)\n"
       "  --workspace <dir>    Use one project folder for reads and writes\n"
       "  --context-chars <n>  Transcript budget before compaction (default 120000)\n"
       "  --web-shell <file>   Console web-app shell for the home-screen tile\n"
@@ -782,6 +783,7 @@ int main(int argc, char** argv) {
   std::string session_path;
   std::string resume_session;
   bool continue_session = false;
+  bool list_sessions = false;
   std::string workspace_override;
   std::size_t context_chars = 120000;
   int max_steps = 32;
@@ -968,6 +970,8 @@ int main(int argc, char** argv) {
       resume_session = next("--resume");
     } else if (arg == "--continue") {
       continue_session = true;
+    } else if (arg == "--list-sessions") {
+      list_sessions = true;
     } else if (arg == "--workspace") {
       workspace_override = next("--workspace");
     } else if (arg == "--web-shell") {
@@ -1549,6 +1553,12 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "--resume and --continue cannot be combined\n");
     return 2;
   }
+  if (list_sessions && (!resume_session.empty() || continue_session)) {
+    std::fprintf(stderr,
+                 "--list-sessions cannot be combined with --resume or "
+                 "--continue\n");
+    return 2;
+  }
   if ((!resume_session.empty() || continue_session) &&
       (acp_mode || serve || !mission_path.empty() || ui_shot ||
        !ui_flow_path.empty() || !call_tool.empty() || show_tools ||
@@ -1832,6 +1842,44 @@ int main(int argc, char** argv) {
     const std::string recall_block = session_archive->recent_prompt();
     if (!recall_block.empty()) system_prompt += recall_block;
   }
+  // Listing is read-only and exits before any model call. The table shows the
+  // newest records first, with the directory each session ran in.
+  if (list_sessions) {
+    if (!session_archive) {
+      std::fprintf(stderr,
+                   "--list-sessions needs a session archive; a writable "
+                   "workspace provides one\n");
+      return 2;
+    }
+    std::string list_error;
+    const std::vector<SessionSummary> saved =
+        session_archive->list(50, &list_error);
+    if (!list_error.empty()) {
+      std::fprintf(stderr, "--list-sessions: %s\n", list_error.c_str());
+      return 2;
+    }
+    std::printf("%-28s %5s  %-20s %s\n", "ID", "TURNS", "UPDATED",
+                "DIRECTORY");
+    for (const SessionSummary& row : saved) {
+      char stamp[32] = "unknown";
+      if (row.updated > 0) {
+        const std::time_t seconds = static_cast<std::time_t>(row.updated);
+        const std::tm* utc = std::gmtime(&seconds);
+        if (utc != nullptr) {
+          std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%SZ", utc);
+        }
+      }
+      std::printf("%-28s %5llu  %-20s %s\n", row.id.c_str(),
+                  static_cast<unsigned long long>(row.turns), stamp,
+                  row.cwd.empty() ? "-" : row.cwd.c_str());
+    }
+    if (saved.empty()) {
+      std::printf("no saved sessions in %s\n",
+                  session_archive->directory().c_str());
+    }
+    return 0;
+  }
+
   std::string subagent_root = subagents_dir;
   if (subagent_root.empty() && !write_guard.roots().empty()) {
     subagent_root = write_guard.roots().front() + "/.ps5h/subagents";
@@ -2280,6 +2328,12 @@ int main(int argc, char** argv) {
     server.context_chars = context_chars;
     server.permissions = permissions;
     server.archive = session_archive;
+    server.resume_base_prompt = prompt_base;
+    server.resume_suffix =
+        plan_mode ? add_plan_mode_prompt(std::string()) : std::string();
+    server.workspace_root =
+        write_guard.roots().empty() ? std::string() : write_guard.roots().front();
+    server.read_guard = read_guard;
     server.checkpoints = checkpoints;
     server.http = http;
     server.ui = console_ui;
@@ -2328,6 +2382,9 @@ int main(int argc, char** argv) {
                                   &resume_error)) {
       std::fprintf(stderr, "--resume %s: %s\n", active_resume.c_str(),
                    resume_error.c_str());
+      std::fprintf(stderr,
+                   "Run --list-sessions to see saved ids, directories and "
+                   "update times.\n");
       return 2;
     }
     runtime_log("resumed " + active_resume + " (" +

@@ -57,6 +57,15 @@ button{color:inherit;cursor:pointer}
 .session-item{background:#0c1727;border:1px solid #1b3556;border-radius:10px;padding:10px 11px}
 .session-title{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .session-meta{font-size:10px;color:var(--dim);margin-top:4px}
+.session-history{display:flex;flex-direction:column;gap:3px;max-height:36vh;overflow-y:auto;margin:0 -4px;padding:0 4px}
+.history-item{background:none;border:1px solid transparent;border-radius:9px;padding:7px 9px;
+  display:flex;flex-direction:column;gap:2px;text-align:left;color:var(--text);min-width:0}
+.history-item:hover{background:#0d1929}
+.history-item.active{background:#10233c;border-color:#1b3556}
+.history-title{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.history-meta{font-size:10px;color:var(--dim)}
+.history-cwd{font-size:10px;color:#6b87a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.history-empty{font-size:11px;color:var(--dim);padding:7px 9px}
 .sidebar-foot{margin-top:auto;padding:16px 8px 0;border-top:1px solid var(--line);
   font-size:11px;color:var(--dim);display:flex;align-items:center;gap:8px}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 10px #42d392}
@@ -836,6 +845,8 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
       <button class="session-action" id="fork-session" type="button" title="Copy this session into a new independent conversation">Fork</button>
       <button class="session-action" id="checkpoint-now" type="button" title="Save a workspace checkpoint">Checkpoint</button>
     </div>
+    <div class="section-label">History</div>
+    <div class="session-history" id="session-history"><div class="history-empty">Loading…</div></div>
     <div class="sidebar-foot"><span class="dot" id="dot"></span><span id="conn">Connecting</span></div>
   </aside>
 
@@ -1193,7 +1204,7 @@ function setConnected(ok, message) {
     hideReconnect();
     hideLogin();
     $('reconnect-url').value = window.location.origin;
-    if (was === false && !state.busy) loadHistory().catch(() => {});
+    if (was === false && !state.busy) { loadHistory().catch(() => {}); loadSessions().catch(() => {}); }
   } else {
     showReconnect(message || '');
   }
@@ -1779,6 +1790,57 @@ async function loadHistory() {
     if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
   }
 }
+function renderSessions(rows) {
+  const list = $('session-history');
+  if (!list) return;
+  if (!rows.length) {
+    list.innerHTML = '<div class="history-empty">No saved conversations yet.</div>';
+    return;
+  }
+  list.innerHTML = rows.map((row) => {
+    const title = row.title || 'Untitled session';
+    const when = row.updated ? new Date(row.updated * 1000).toLocaleString() : 'unknown time';
+    const turns = Number(row.turns || 0);
+    const count = turns === 1 ? '1 turn' : turns + ' turns';
+    return '<button type="button" class="history-item' + (row.active ? ' active' : '') +
+      '" data-session="' + esc(row.id) + '" title="' + esc(row.cwd || '') + '">' +
+      '<span class="history-title">' + esc(title) + '</span>' +
+      '<span class="history-meta">' + count + ' · ' + esc(when) + '</span>' +
+      '<span class="history-cwd">' + esc(row.cwd || 'no directory') + '</span></button>';
+  }).join('');
+  list.querySelectorAll('[data-session]').forEach((button) => {
+    button.onclick = () => openSession(button.dataset.session);
+  });
+}
+async function loadSessions() {
+  try {
+    const data = await api('/api/sessions');
+    renderSessions(data.sessions || []);
+  } catch (error) {
+    if (error instanceof AuthError) return;
+    const list = $('session-history');
+    if (list) list.innerHTML = '<div class="history-empty">' + esc(String(error.message || error)) + '</div>';
+  }
+}
+let sessionBusy = false;
+async function openSession(id) {
+  if (state.busy || sessionBusy) return toast('Wait for the running turn');
+  sessionBusy = true;
+  try {
+    const data = await api('/api/sessions/open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    state.history = data.messages || [];
+    renderHistory(state.history);
+    await refreshState();
+    await loadSessions();
+    toast('Opened session ' + String(data.id || id));
+  } catch (error) {
+    toast('Open failed: ' + String(error.message || error));
+  } finally { sessionBusy = false; }
+}
 async function boot() {
   const url = new URL(window.location.href);
   const queryToken = url.searchParams.get('token');
@@ -1788,6 +1850,7 @@ async function boot() {
   hideLogin();
   await loadHistory();
   await refreshState();
+  await loadSessions();
   setInterval(refreshState, 1600);
 }
 $('login-form').addEventListener('submit', async (event) => {
@@ -1796,7 +1859,7 @@ $('login-form').addEventListener('submit', async (event) => {
   if (!state.token) { $('login-error').textContent = 'Enter a token.'; return; }
   try {
     await api('/api/state');
-    hideLogin(); await loadHistory(); await refreshState();
+    hideLogin(); await loadHistory(); await refreshState(); await loadSessions();
     setInterval(refreshState, 1600);
   } catch (error) {
     if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
@@ -1806,7 +1869,7 @@ $('login-form').addEventListener('submit', async (event) => {
 $('new-session').addEventListener('click', async () => {
   if (state.busy) return;
   if (!confirm('Start a new session? The current transcript will be cleared.')) return;
-  try { await api('/api/reset', { method: 'POST' }); state.history = []; renderHistory([]); toast('New session'); await refreshState(); }
+  try { await api('/api/reset', { method: 'POST' }); state.history = []; renderHistory([]); await refreshState(); await loadSessions(); toast('New session'); }
   catch (error) { toast(String(error.message || error)); }
 });
 let peersBusy = false;
@@ -2148,6 +2211,7 @@ $('composer').addEventListener('submit', async (event) => {
     else addMessage('assistant', 'Error: ' + String(error.message || error), false);
   } finally {
     state.busy = false; $('send').disabled = false; $('stop').classList.add('hidden'); $('prompt').focus();
+    loadSessions().catch(() => {});
   }
 });
 $('stop').addEventListener('click', async () => {
@@ -2160,6 +2224,7 @@ $('fork-session').addEventListener('click', async () => {
     const data = await api('/api/session/fork', { method: 'POST' });
     await loadHistory();
     await refreshState();
+    await loadSessions();
     toast('Forked session ' + String(data.id || ''));
   } catch (error) { toast('Fork failed: ' + String(error.message || error)); }
 });

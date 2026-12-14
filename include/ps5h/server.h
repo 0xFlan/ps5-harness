@@ -57,6 +57,13 @@ struct ServerOptions {
   // read-only memory_recall tool is still registered when the main process has
   // an archive.
   std::shared_ptr<SessionArchive> archive;
+  // /api/sessions/open rebuilds the prompt from the archived directory. The
+  // base prompt has no current-directory context; the suffix carries any plan
+  // overlay, so a reopened session keeps the policy of this process.
+  std::string resume_base_prompt;
+  std::string resume_suffix;
+  std::string workspace_root;
+  PathGuard read_guard;
   // Workspace snapshots and rewind. Null disables the checkpoint routes and
   // tools; the agent still runs normally.
   std::shared_ptr<CheckpointManager> checkpoints;
