@@ -482,26 +482,30 @@ void add_accelerators(App* app) {
   gtk_accel_group_connect(
       accel, GDK_KEY_Return, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE,
       g_cclosure_new(G_CALLBACK(+[](GtkAccelGroup*, GObject*, guint,
-                                    GdkModifierType, gpointer data) {
+                                    GdkModifierType, gpointer data) -> gboolean {
                         send_message(static_cast<App*>(data));
+                        return TRUE;
                       }), app, nullptr));
   gtk_accel_group_connect(
       accel, GDK_KEY_n, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE,
       g_cclosure_new(G_CALLBACK(+[](GtkAccelGroup*, GObject*, guint,
-                                    GdkModifierType, gpointer data) {
+                                    GdkModifierType, gpointer data) -> gboolean {
                         run_reset(static_cast<App*>(data));
+                        return TRUE;
                       }), app, nullptr));
   gtk_accel_group_connect(
       accel, GDK_KEY_r, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE,
       g_cclosure_new(G_CALLBACK(+[](GtkAccelGroup*, GObject*, guint,
-                                    GdkModifierType, gpointer data) {
+                                    GdkModifierType, gpointer data) -> gboolean {
                         start_poll(static_cast<App*>(data));
+                        return TRUE;
                       }), app, nullptr));
   gtk_accel_group_connect(
       accel, GDK_KEY_q, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE,
       g_cclosure_new(G_CALLBACK(+[](GtkAccelGroup*, GObject*, guint,
-                                    GdkModifierType, gpointer data) {
+                                    GdkModifierType, gpointer data) -> gboolean {
                         gtk_widget_destroy(static_cast<App*>(data)->window);
+                        return TRUE;
                       }), app, nullptr));
   gtk_window_add_accel_group(GTK_WINDOW(app->window), accel);
   g_object_unref(accel);
