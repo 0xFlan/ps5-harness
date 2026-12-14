@@ -60,7 +60,14 @@ bool read_capped(const std::string& path, std::size_t limit, std::string* out,
 }
 
 bool write_file(const std::string& path, const std::string& text) {
-  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+#if defined(_WIN32)
+  // Text mode would turn every newline into CRLF, so a read-back would not
+  // match what the agent wrote.
+  const int flags = O_WRONLY | O_CREAT | O_TRUNC | O_BINARY;
+#else
+  const int flags = O_WRONLY | O_CREAT | O_TRUNC;
+#endif
+  const int fd = ::open(path.c_str(), flags, 0600);
   if (fd < 0) return false;
   const char* data = text.data();
   std::size_t left = text.size();
