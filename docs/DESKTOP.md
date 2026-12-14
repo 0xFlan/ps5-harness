@@ -177,8 +177,10 @@ The same values can come from `sandbox` and `approvals` in the config, or from
   the Windows job runs `PS5 Harness.exe --smoke` from the staged bundle with
   only `%SystemRoot%` and `%SystemRoot%\System32` on `PATH`, so every runtime
   DLL must come from the bundle itself. No Windows desktop session shows the
-  window yet; the Win32 history column and reopen path compile warning-clean
-  under MinGW and are covered by `desktop_sessions_test`. Linux GTK was linked
+  window yet, and this Mac has no Wine or Windows display. The real Win32
+  owner-drawn list, its `LBN_SELCHANGE` handler, active highlight, reopen and
+  streamed write-back are driven by `win32_history_test` in the Windows CI job;
+  it creates the actual window and listbox rather than a mock. Linux GTK was linked
   and its `--smoke` path ran against the backend; no Linux desktop session was
   available for a live window check. The GTK window does not have the history
   column yet.

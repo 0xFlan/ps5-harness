@@ -115,7 +115,17 @@ build/desktop_client.o: src/desktop_client.cpp | build
 build/desktop_gui.o: $(DESKTOP_GUI_SRC) | build
 	$(CXX) $(CXXFLAGS) $(DESKTOP_GUI_FLAGS) -c $< -o $@
 
-build/ps5h-desktop$(EXE): build/desktop_client.o build/desktop_gui.o build/desktop_sessions.o build/json.o build/net.o
+ifeq ($(WINDOWS),1)
+DESKTOP_HISTORY_OBJ := build/win32_history_panel.o build/win32_history_flow.o
+build/win32_history_panel.o: desktop/windows/history_panel.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+build/win32_history_flow.o: desktop/windows/history_flow.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+else
+DESKTOP_HISTORY_OBJ :=
+endif
+
+build/ps5h-desktop$(EXE): build/desktop_client.o build/desktop_gui.o build/desktop_sessions.o $(DESKTOP_HISTORY_OBJ) build/json.o build/net.o
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(DESKTOP_GUI_LIBS) $(PLATFORM_LIBS)
 
 desktop-bundle: build/harness$(EXE) build/ps5h-desktop$(EXE)
@@ -320,6 +330,19 @@ build/desktop_sessions_test.o: tests/desktop_sessions_test.cpp | build
 build/desktop_sessions_test$(EXE): $(LIB_OBJ) build/desktop_client.o build/desktop_sessions_test.o
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
 
+# The Win32 history and reopen test creates the real owner-drawn list control
+# and sends the real selection notification. It skips on non-Windows hosts.
+build/win32_history_test.o: tests/win32_history_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+ifeq ($(WINDOWS),1)
+build/win32_history_test$(EXE): $(LIB_OBJ) build/desktop_client.o $(DESKTOP_HISTORY_OBJ) build/win32_history_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS) -lgdi32 -luser32
+else
+build/win32_history_test$(EXE): build/win32_history_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@
+endif
+
 # The provider round-trip test needs the cleartext-loopback policy, which only
 # exists in builds defining PS5H_TEST_HOOKS. Production targets never set it.
 E2E_DEFS := -DPS5H_TEST_HOOKS
@@ -360,7 +383,7 @@ local-kit:
 	$(MAKE) -C platform/ps5 package
 	python3 tools/make_release.py --model "$(LOCAL_MODEL)"
 
-test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/memory_test$(EXE) build/context_test$(EXE) build/hooks_test$(EXE) build/recall_test$(EXE) build/subagent_test$(EXE) build/acp_test$(EXE) build/permissions_test$(EXE) build/mcp_fixture$(EXE) build/mcp_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/stream_test$(EXE) build/checkpoint_test$(EXE) build/web_tools_test$(EXE) build/media_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/garlic_test$(EXE) build/compute_agent_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/desktop_sessions_test$(EXE) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
+test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/memory_test$(EXE) build/context_test$(EXE) build/hooks_test$(EXE) build/recall_test$(EXE) build/subagent_test$(EXE) build/acp_test$(EXE) build/permissions_test$(EXE) build/mcp_fixture$(EXE) build/mcp_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/stream_test$(EXE) build/checkpoint_test$(EXE) build/web_tools_test$(EXE) build/media_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/garlic_test$(EXE) build/compute_agent_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/desktop_sessions_test$(EXE) build/win32_history_test$(EXE) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
 	./build/policy_surface_test$(EXE)
 	./build/core_test$(EXE)
 	./build/resources_test$(EXE)
@@ -386,6 +409,7 @@ test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE
 	./build/media_tools_test$(EXE)
 	./build/console_ui_test$(EXE)
 	./build/desktop_sessions_test$(EXE)
+	./build/win32_history_test$(EXE)
 	./build/federation_test$(EXE)
 	./build/garlic_test$(EXE)
 	./build/compute_agent_test$(EXE)

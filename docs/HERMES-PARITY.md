@@ -49,7 +49,7 @@ Target: Hermes Agent v1.0.2.
 | MCP | stdio, HTTP/SSE, auth and filters | stdio and HTTP/SSE, auth headers, session-id propagation, sampling and per-server allow/deny filters | Covered |
 | Subagents | Isolated contexts, background runs and resume | `delegate` and `swarm` with a shared budget, bounded child store and `resume_id` | Covered; `subagent_test` resumes the same child id and checks profile binding |
 | Turn control | Token streaming, interrupt and steering | SSE `/api/chat/stream`, cooperative cancel through `/api/chat/cancel`, browser Stop button, native Stop turn buttons and `DesktopClient::chat_stream` in the AppKit, Win32 and GTK3 apps | Covered |
-| Sessions | Continue, resume by id, list, fork and search | CLI `--continue` reopens the newest archived session for the current directory and `--resume <id>` reopens one by id; both restore the saved turns and project instructions and write back to the same record. `--list-sessions` prints id, user turns, update time and directory newest first. The browser workspace and the AppKit and Win32 windows show the same rows in a left history column; clicking one reopens it with `/api/sessions/open`, the open row is highlighted, and the next turn is saved under that id. The server keeps a JSON session; `fork()` and `search()` exist | Covered; `e2e_agent_test` covers newest-for-cwd, multi-turn restore, resume-then-continue, listing order and fields, and unknown, deleted and corrupt ids; `server_test` covers `/api/sessions`, `/api/sessions/open` and a streamed turn after reopening; `desktop_sessions_test` covers the native list and reopen client path |
+| Sessions | Continue, resume by id, list, fork and search | CLI `--continue` reopens the newest archived session for the current directory and `--resume <id>` reopens one by id; both restore the saved turns and project instructions and write back to the same record. `--list-sessions` prints id, user turns, update time and directory newest first. The browser workspace and the AppKit and Win32 windows show the same rows in a left history column; clicking one reopens it with `/api/sessions/open`, the open row is highlighted, and the next turn is saved under that id. The server keeps a JSON session; `fork()` and `search()` exist | Covered; `e2e_agent_test` covers newest-for-cwd, multi-turn restore, resume-then-continue, listing order and fields, and unknown, deleted and corrupt ids; `server_test` covers `/api/sessions`, `/api/sessions/open` and a streamed turn after reopening; `desktop_sessions_test` covers the native list and reopen client path; `win32_history_test` covers the real Win32 listbox, selection, highlight and streamed write-back |
 | Memory | Cross-session recall and topic files | Bounded `MEMORY.md` and `USER.md`, session search, bounded archive and `memory_recall` | Covered; `recall_test` covers archive search and read-only refusal |
 | Hooks and automation | Lifecycle hooks, schedules and background jobs | Config-driven lifecycle hooks, one-shot missions and swarms; no scheduler daemon | Covered for hooks (`hooks_test`); schedules are Different by the no-always-on constraint |
 | Model controls | Aliases, reasoning effort and fallback chains | Runtime model switch, token and step budgets | Different: no alias table or fallback chain |
@@ -118,7 +118,11 @@ seeded record through `/api/sessions`, reopens it through `/api/sessions/open`,
 checks the unknown-id failure, then streams a turn and checks the same id gains
 a user turn. `desktop_sessions_test` seeds two records, lists them through
 `DesktopClient::sessions`, reopens one through `DesktopClient::open_session`,
-checks the active row and the unknown-id error.
+checks the active row and the unknown-id error. `win32_history_test` creates
+the real owner-drawn Win32 listbox, seeds two records, sends the real
+`LBN_SELCHANGE`, checks the painted row and the active highlight, reopens the
+transcript and streams a follow-up turn that must stay on the same id. It runs
+in the Windows CI job and skips on hosts without Win32.
 
 Local gate on 2026-12-14: `make clean && make -j4 test` passed, including the
 new CLI resume and listing tests; the resume tests failed against the saved

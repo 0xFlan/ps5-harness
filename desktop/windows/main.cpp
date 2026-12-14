@@ -1,5 +1,7 @@
 #include "ps5h/desktop_client.h"
 #include "ps5h/desktop_sessions.h"
+#include "history_flow.h"
+#include "history_panel.h"
 
 #include <windows.h>
 #include <commctrl.h>
@@ -17,6 +19,8 @@ namespace {
 using ps5h::DesktopClient;
 using ps5h::DesktopSessionRow;
 using ps5h::Json;
+using ps5h::win32::HistoryPanel;
+using ps5h::win32::OpenResult;
 
 constexpr int kSidebarWidth = 218;
 constexpr int kInspectorWidth = 330;
@@ -35,7 +39,7 @@ constexpr int kIdReturn = 111;
 constexpr int kIdCancelChat = 112;
 constexpr int kIdForkSession = 113;
 constexpr int kIdCheckpoint = 114;
-constexpr int kIdSessions = 115;
+constexpr int kIdSessions = HistoryPanel::kControlId;
 constexpr UINT kPollTimer = 1;
 constexpr UINT kMsgSnapshot = WM_APP + 1;
 constexpr UINT kMsgChatDone = WM_APP + 2;
@@ -52,8 +56,8 @@ HWND g_input = nullptr;
 HWND g_send = nullptr;
 HWND g_cancel_chat = nullptr;
 HWND g_panel = nullptr;
-HWND g_sessions = nullptr;
 HWND g_history_label = nullptr;
+HistoryPanel g_history;
 HWND g_peers = nullptr;
 HWND g_use = nullptr;
 HWND g_stop = nullptr;
@@ -61,7 +65,6 @@ HWND g_return = nullptr;
 HFONT g_font = nullptr;
 HBRUSH g_background = nullptr;
 HBRUSH g_panel_brush = nullptr;
-HBRUSH g_active_brush = nullptr;
 WNDPROC g_input_proc = nullptr;
 std::atomic<bool> g_polling{false};
 std::atomic<bool> g_chat_running{false};
@@ -69,7 +72,6 @@ std::atomic<bool> g_chat_streamed{false};
 std::atomic<bool> g_closing{false};
 std::atomic<int> g_tab{kIdWorkspace};
 std::vector<std::string> g_peer_names;
-std::vector<DesktopSessionRow> g_session_rows;
 std::string g_approval_prompted;
 
 enum class Action { NewSession, Refresh, UseSelected, StopCompute, ForkSession, Checkpoint };
@@ -508,14 +510,11 @@ void start_action(Action action) {
 void refresh_sessions() {
   if (g_client == nullptr || g_closing.load()) return;
   std::thread([] {
-    std::string error;
-    const Json reply = g_client->sessions(&error);
-    if (!error.empty()) return;
-    auto rows = ps5h::desktop_session_rows(reply);
-    if (g_closing.load() || g_window == nullptr) return;
+    OpenResult result = ps5h::win32::refresh_session_rows(*g_client);
+    if (!result.ok || g_closing.load() || g_window == nullptr) return;
     PostMessageW(g_window, kMsgSessions, 0,
-                 reinterpret_cast<LPARAM>(
-                     new std::vector<DesktopSessionRow>(std::move(rows))));
+                 reinterpret_cast<LPARAM>(new std::vector<DesktopSessionRow>(
+                     std::move(result.rows))));
   }).detach();
 }
 
@@ -526,59 +525,16 @@ void open_session(const std::string& id) {
   }
   set_window_text(g_status, "Opening saved session...");
   std::thread([id] {
-    std::string error;
-    const Json reply = g_client->open_session(id, &error);
-    auto messages = ps5h::desktop_session_messages(reply);
-    const bool ok = error.empty() && reply["ok"].as_bool(false);
-    std::string transcript;
-    for (const ps5h::DesktopMessage& message : messages) {
-      transcript += message.role == "user" ? "You\n" : "Harness\n";
-      transcript += message.content;
-      transcript += "\n\n";
-    }
+    OpenResult result = ps5h::win32::open_saved_session(*g_client, id);
     auto done = std::make_unique<ActionDone>();
     done->status =
-        ok ? "Opened " + id
-           : "Open failed: " +
-                 (error.empty() ? reply["error"].as_string("open failed")
-                                : error);
-    if (ok) done->transcript = std::move(transcript);
+        result.ok ? "Opened " + id : "Open failed: " + result.error;
+    if (result.ok) done->transcript = std::move(result.transcript);
     if (!g_closing.load() && g_window != nullptr) {
       PostMessageW(g_window, kMsgActionDone, 0,
                    reinterpret_cast<LPARAM>(done.release()));
     }
   }).detach();
-}
-
-void draw_session_item(const DRAWITEMSTRUCT& item) {
-  if (item.itemID >= g_session_rows.size()) return;
-  const DesktopSessionRow& row = g_session_rows[item.itemID];
-  const bool selected = (item.itemState & ODS_SELECTED) != 0 || row.active;
-  FillRect(item.hDC, &item.rcItem,
-           selected ? g_active_brush : g_panel_brush);
-  SetBkMode(item.hDC, TRANSPARENT);
-  RECT rc = item.rcItem;
-  rc.left += 8;
-  rc.right -= 6;
-  rc.top += 3;
-  SetTextColor(item.hDC, RGB(238, 244, 255));
-  const std::wstring title = wide_text(one_line(row.title, 80));
-  DrawTextW(item.hDC, title.c_str(), -1, &rc,
-            DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-  rc.top += 13;
-  SetTextColor(item.hDC, RGB(142, 163, 191));
-  const std::wstring id = wide_text(row.id);
-  DrawTextW(item.hDC, id.c_str(), -1, &rc,
-            DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-  rc.top += 13;
-  const std::wstring meta = wide_text(ps5h::desktop_session_meta(row));
-  DrawTextW(item.hDC, meta.c_str(), -1, &rc,
-            DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-  rc.top += 13;
-  SetTextColor(item.hDC, RGB(95, 117, 146));
-  const std::wstring path = wide_text(ps5h::desktop_session_directory(row));
-  DrawTextW(item.hDC, path.c_str(), -1, &rc,
-            DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 }
 
 void start_chat() {
@@ -654,7 +610,7 @@ void layout(HWND hwnd) {
   y += 40;
   MoveWindow(g_history_label, 16, y, sidebar - 32, 16, TRUE);
   y += 20;
-  MoveWindow(g_sessions, 14, y, sidebar - 28, height - y - 14, TRUE);
+  MoveWindow(g_history.control(), 14, y, sidebar - 28, height - y - 14, TRUE);
 
   const int left = sidebar + 22;
   const int right = width - inspector - 22;
@@ -696,7 +652,6 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
       g_font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
       g_background = CreateSolidBrush(RGB(7, 11, 18));
       g_panel_brush = CreateSolidBrush(RGB(11, 17, 28));
-      g_active_brush = CreateSolidBrush(RGB(16, 35, 60));
 
       auto make = [&](const wchar_t* type, const wchar_t* text, DWORD style,
                       DWORD exstyle, int id) {
@@ -735,10 +690,7 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                      WS_EX_CLIENTEDGE, 2005);
       g_peers = make(L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY, WS_EX_CLIENTEDGE, kIdPeers);
       g_history_label = make(L"STATIC", L"History", SS_LEFT, 0, 2006);
-      g_sessions = make(L"LISTBOX", L"",
-                        WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
-                        WS_EX_CLIENTEDGE, kIdSessions);
-      SendMessageW(g_sessions, LB_SETITEMHEIGHT, 0, 62);
+      g_history.create(hwnd, GetModuleHandleW(nullptr));
       g_input_proc = reinterpret_cast<WNDPROC>(
           SetWindowLongPtrW(g_input, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(input_proc)));
       SetTimer(hwnd, kPollTimer, 2000, nullptr);
@@ -775,13 +727,8 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
       else if (id == kIdForkSession) start_action(Action::ForkSession);
       else if (id == kIdCheckpoint) start_action(Action::Checkpoint);
       else if (id == kIdSessions && HIWORD(wparam) == LBN_SELCHANGE) {
-        const int selected =
-            static_cast<int>(SendMessageW(g_sessions, LB_GETCURSEL, 0, 0));
-        if (selected >= 0 &&
-            static_cast<std::size_t>(selected) < g_session_rows.size() &&
-            !g_session_rows[static_cast<std::size_t>(selected)].active) {
-          open_session(g_session_rows[static_cast<std::size_t>(selected)].id);
-        }
+        const std::string selected = g_history.selected_id();
+        if (!selected.empty()) open_session(selected);
       }
       else if (id == kIdRefresh) poll_state();
       else if (id == kIdWorkspace) select_tab(kIdWorkspace);
@@ -839,28 +786,13 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
       std::unique_ptr<std::vector<DesktopSessionRow>> rows(
           reinterpret_cast<std::vector<DesktopSessionRow>*>(lparam));
       if (!rows) return 0;
-      g_session_rows = std::move(*rows);
-      SendMessageW(g_sessions, LB_RESETCONTENT, 0, 0);
-      for (std::size_t i = 0; i < g_session_rows.size(); ++i) {
-        const std::wstring text = wide_text(g_session_rows[i].title);
-        SendMessageW(g_sessions, LB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(text.c_str()));
-        SendMessageW(g_sessions, LB_SETITEMDATA, static_cast<WPARAM>(i),
-                     static_cast<LPARAM>(i));
-        if (g_session_rows[i].active) {
-          SendMessageW(g_sessions, LB_SETCURSEL, static_cast<WPARAM>(i), 0);
-        }
-      }
-      if (g_session_rows.empty()) {
-        SendMessageW(g_sessions, LB_SETCURSEL, static_cast<WPARAM>(-1), 0);
-      }
-      InvalidateRect(g_sessions, nullptr, TRUE);
+      g_history.set_rows(std::move(*rows));
       return 0;
     }
     case WM_DRAWITEM: {
       const auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
-      if (item != nullptr && item->CtlID == kIdSessions) {
-        draw_session_item(*item);
+      if (item != nullptr && item->CtlID == HistoryPanel::kControlId) {
+        g_history.draw(*item);
         return TRUE;
       }
       return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -1036,6 +968,5 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
   g_client_owner.release();
   DeleteObject(g_background);
   DeleteObject(g_panel_brush);
-  DeleteObject(g_active_brush);
   return static_cast<int>(message.wParam);
 }
