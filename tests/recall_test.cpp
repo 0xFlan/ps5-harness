@@ -75,6 +75,18 @@ int main() {
   assert(found["matches"][0]["snippet"].as_string().find("alpha") !=
          std::string::npos);
 
+  // A saved session reloads with the same bounded messages, and a missing or
+  // malformed id leaves the output empty instead of trusting a path.
+  Json loaded;
+  assert(archive.load("sess-alpha", &loaded, &error));
+  assert(loaded.is_array() && loaded.size() == 2);
+  assert(loaded[0]["role"].as_string() == "user");
+  assert(loaded[1]["content"].as_string() == "ack alpha deploy decision");
+  assert(!archive.load("sess-missing", &loaded, &error));
+  assert(loaded.is_array() && loaded.size() == 0);
+  assert(!error.empty());
+  assert(!archive.load("../escape", &loaded, &error));
+
   const std::string prompt = archive.recent_prompt();
   assert(prompt.find("sess-alpha") != std::string::npos);
   assert(prompt.find("alpha deploy decision") != std::string::npos);

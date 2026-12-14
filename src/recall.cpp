@@ -239,6 +239,44 @@ bool SessionArchive::save(const std::string& session_id, const Json& messages,
   return true;
 }
 
+bool SessionArchive::load(const std::string& session_id, Json* messages,
+                          std::string* error) const {
+  if (error != nullptr) error->clear();
+  if (messages != nullptr) *messages = Json::array();
+  if (!enabled() || !usable_id(session_id)) {
+    if (error != nullptr) *error = "session archive is unavailable";
+    return false;
+  }
+  const std::string path = join_path(directory_, session_id + ".json");
+  if (!guard_.allows(path)) {
+    if (error != nullptr) *error = "session archive path is outside its root";
+    return false;
+  }
+  std::string text;
+  if (!read_limited(path, max_file_bytes_, &text)) {
+    if (error != nullptr) *error = "cannot read the archived session";
+    return false;
+  }
+  Json record;
+  try {
+    record = Json::parse(text);
+  } catch (const JsonError&) {
+    if (error != nullptr) *error = "archived session is not valid JSON";
+    return false;
+  }
+  if (record["session"].as_string() != session_id) {
+    if (error != nullptr) *error = "archived session id does not match";
+    return false;
+  }
+  const Json& saved = record["messages"];
+  if (!saved.is_array() || saved.size() == 0) {
+    if (error != nullptr) *error = "archived session has no messages";
+    return false;
+  }
+  if (messages != nullptr) *messages = saved;
+  return true;
+}
+
 Json SessionArchive::search(const std::string& query, std::size_t limit,
                             std::string* error) const {
   if (error != nullptr) error->clear();

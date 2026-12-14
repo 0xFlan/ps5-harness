@@ -55,7 +55,10 @@ The harness runs on your machine. It has no project-operated backend.
 - **Use a native desktop app.** AppKit on macOS, Win32 on Windows and GTK3 on
   Linux. It starts the local backend and works without a browser.
 - **Connect an ACP editor.** `--acp` speaks Agent Client Protocol v1 over
-  stdio, including streamed updates and permission requests.
+  stdio, including streamed updates and permission requests. New sessions load
+  the project instructions for the requested folder. A saved session can be
+  reloaded when the session archive is present, and only then is the
+  capability advertised.
 
 ## Quick start
 

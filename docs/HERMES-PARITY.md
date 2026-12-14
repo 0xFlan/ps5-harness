@@ -31,7 +31,7 @@ Target: Hermes Agent v1.0.2.
 | Web and browser | Search and browser automation | `web_search`, `browser_open`, `browser_find`, `browser_links` with URL policy, read guard and size caps | Covered |
 | Voice, vision and media | Voice, image input, image generation, TTS | Browser dictation; `media_transcribe`, `media_vision`, `image_generate` and `speech_generate` with path guard, size caps and network gate | Covered. Codex documents [image generation](https://developers.openai.com/codex/cli/features) and [voice](https://learn.chatgpt.com/docs/features/voice); Claude Code documents [voice dictation](https://code.claude.com/docs/en/voice-dictation). Both output paths are local tools here |
 | Provider routing | Sorting, allow and deny lists, fallback | One active provider, plus peer compute | Different: peer compute is the fallback path |
-| API and editor integration | OpenAI-compatible server and ACP | Token JSON API, OpenAI-compatible compute route, SSE chat stream and ACP v1 over stdio (`--acp`) | Covered; `acp_test` covers initialize, session/new, prompt streaming, read-only tool denial and the permission allow round trip |
+| API and editor integration | OpenAI-compatible server and ACP | Token JSON API, OpenAI-compatible compute route, SSE chat stream and ACP v1 over stdio (`--acp`). New ACP sessions load the root-to-cwd project instructions; `session/load` reloads a saved session from the bounded archive, and `loadSession` is advertised only when that archive is available | Covered; `acp_test` covers initialize with and without an archive, `session/new` with an `AGENTS.md`, a reloaded turn with its saved history, streamed updates, read-only tool denial and the permission allow round trip |
 | Plugins | Tools, hooks, providers, context engines and a catalog | C ABI tools from one directory; lifecycle hooks are config-level | Different: tools only for the plugin ABI |
 | Desktop | Desktop app and web app | Native AppKit, Win32 and GTK3 apps; browser workspace | Covered |
 | Always on | Login start, hot-add and restart recovery | No login start. The console payload is relaunched after a reboot. | Different: manual relaunch; no background daemon |
@@ -103,11 +103,13 @@ a real loopback server and exercises SSE streaming, cancel, checkpoint
 create/list/diff/rewind, session fork and session search. `hooks_test` drives
 real lifecycle events through the permission layer. `context_test` covers the
 root-to-cwd chain, imports, cycles and symlink escape. `recall_test` covers the
-bounded archive, literal recall, record replacement and read-only refusal.
+bounded archive, literal recall, reload, record replacement and read-only
+refusal.
 `subagent_test` resumes a child, checks record replacement and the read-only
-fallback. `acp_test` covers initialize,
-session/new, streamed prompt updates, a tool call denied by read-only mode and
-the `session/request_permission` allow round trip.
+fallback. `acp_test` covers initialize with
+and without an archive, `session/new` loading an `AGENTS.md`, reloading a saved
+session with its history, streamed prompt updates, a tool call denied by
+read-only mode and the `session/request_permission` allow round trip.
 
 Local gate on 2026-12-14: `make clean && make -j4 test` passed; a real
 `./build/harness --acp` initialize request returned the v1 capability object;

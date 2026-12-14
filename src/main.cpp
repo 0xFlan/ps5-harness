@@ -1816,7 +1816,9 @@ int main(int argc, char** argv) {
   // current directory. Nested AGENTS.md/CLAUDE.md files and @imports are
   // bounded and guarded like any other read; the block enters the system prompt
   // before the plan-mode overlay so a read-only run keeps its final rules.
-  if (!write_guard.roots().empty()) {
+  // ACP loads this per session from the client's cwd, so a startup load here
+  // would add the same instructions twice.
+  if (!acp_mode && !write_guard.roots().empty()) {
     const ContextLoad context_files = load_context_chain(
         write_guard.roots().front(), canonical_path("."), read_guard);
     if (!context_files.files.empty()) {
@@ -2125,7 +2127,7 @@ int main(int argc, char** argv) {
       }
     }
     AcpServer acp(
-        agent, options, permissions, session_archive,
+        agent, options, permissions, session_archive, read_guard,
         [](const Json& message) {
           std::printf("%s\n", message.dump().c_str());
           std::fflush(stdout);

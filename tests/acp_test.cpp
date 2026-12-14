@@ -6,8 +6,10 @@
 #include "ps5h/core.h"
 #include "ps5h/json.h"
 #include "ps5h/memory.h"
+#include "ps5h/paths.h"
 #include "ps5h/permissions.h"
 #include "ps5h/policy.h"
+#include "ps5h/recall.h"
 #include "ps5h/secrets.h"
 
 #include <cassert>
@@ -96,7 +98,7 @@ int main() {
   options.system_prompt = "ACP test";
 
   std::vector<Json> messages;
-  AcpServer server(agent, options, permissions, nullptr,
+  AcpServer server(agent, options, permissions, nullptr, PathGuard(),
                    [&messages](const Json& message) {
                      messages.push_back(message);
                    },
@@ -105,7 +107,9 @@ int main() {
   const Json initialized =
       server.handle(request("initialize", Json::object(), 1));
   assert(initialized["result"]["protocolVersion"].as_number() == 1);
-  assert(initialized["result"]["agentCapabilities"]["loadSession"].as_bool(false));
+  // No archive is configured, so session/load cannot reload anything and the
+  // capability must stay false.
+  assert(!initialized["result"]["agentCapabilities"]["loadSession"].as_bool(true));
 
   Json new_params = Json::object();
   new_params["cwd"] = workspace;
@@ -140,8 +144,10 @@ int main() {
   outside["cwd"] = workspace + "/../outside";
   const Json rejected = server.handle(request("session/new", outside, 4));
   assert(rejected.contains("error"));
-  assert(server.handle(request("session/load", Json::object(), 5)).contains(
-      "error"));
+  const Json unsupported_load =
+      server.handle(request("session/load", Json::object(), 5));
+  assert(unsupported_load.contains("error"));
+  assert(unsupported_load["error"]["code"].as_number() == -32601);
 
   // A manual approval travels to the ACP client as session/request_permission
   // and the selected option is what lets the same memory tool write.
@@ -183,7 +189,7 @@ int main() {
   std::mutex captured_mutex;
   std::vector<Json> captured;
   AcpServer approval_server(
-      approval_agent, approval_options, manual, nullptr,
+      approval_agent, approval_options, manual, nullptr, PathGuard(),
       [&captured, &captured_mutex](const Json& message) {
         std::lock_guard<std::mutex> lock(captured_mutex);
         captured.push_back(message);
@@ -232,5 +238,98 @@ int main() {
   turn.join();
   assert(approval_result["result"]["stopReason"].as_string() == "end_turn");
   assert(std::filesystem::exists(approval_workspace + "/approved.txt"));
+
+  // A session with an archive must load the project instructions for the
+  // requested cwd, and session/load must restore the saved history.
+  const std::string project = temp_dir();
+  {
+    FILE* file = std::fopen((project + "/AGENTS.md").c_str(), "wb");
+    assert(file != nullptr);
+    std::fputs("ACP PROJECT RULE\n", file);
+    std::fclose(file);
+  }
+  auto project_permissions = std::make_shared<PermissionManager>(
+      settings_for(project, SandboxMode::WorkspaceWrite));
+  std::string guard_error;
+  const PathGuard project_guard =
+      PathGuard::from_roots({project}, &guard_error);
+  assert(!project_guard.empty());
+  ToolRegistry project_registry;
+  std::vector<std::string> bodies;
+  HttpFn project_http = [&bodies](const HttpRequest& request) {
+    bodies.push_back(request.body);
+    return final_reply("project ok");
+  };
+  Agent project_agent(ModelConfig{}, project_http, project_registry, env, log,
+                      log, UrlPolicy{}, SecretSet{});
+  project_agent.set_permissions(project_permissions.get());
+  AgentOptions project_options;
+  project_options.max_steps = 2;
+  project_options.system_prompt = "ACP project test";
+  auto archive = std::make_shared<SessionArchive>(project + "/.ps5h/sessions",
+                                                  project_permissions);
+  AcpServer project_server(project_agent, project_options, project_permissions,
+                           archive, project_guard, [](const Json&) {}, log);
+
+  const Json project_init =
+      project_server.handle(request("initialize", Json::object(), 20));
+  assert(project_init["result"]["agentCapabilities"]["loadSession"].as_bool(
+      false));
+  // The capability is set, but an id with no saved record still fails cleanly.
+  Json missing_load = Json::object();
+  missing_load["sessionId"] = "sess-missing";
+  missing_load["cwd"] = project;
+  const Json missing =
+      project_server.handle(request("session/load", missing_load, 21));
+  assert(missing.contains("error"));
+
+  Json project_new = Json::object();
+  project_new["cwd"] = project;
+  const Json project_created =
+      project_server.handle(request("session/new", project_new, 22));
+  const std::string project_id =
+      project_created["result"]["sessionId"].as_string();
+  assert(!project_id.empty());
+
+  Json project_prompt = Json::object();
+  project_prompt["sessionId"] = project_id;
+  project_prompt["prompt"] = Json::array();
+  Json project_block = Json::object();
+  project_block["type"] = "text";
+  project_block["text"] = "remember alpha";
+  project_prompt["prompt"].push_back(project_block);
+  const Json project_turn =
+      project_server.handle(request("session/prompt", project_prompt, 23));
+  assert(project_turn["result"]["stopReason"].as_string() == "end_turn");
+  assert(!bodies.empty());
+  const std::size_t rule = bodies.back().find("ACP PROJECT RULE");
+  assert(rule != std::string::npos);
+  assert(bodies.back().find("ACP PROJECT RULE", rule + 1) == std::string::npos);
+  assert(bodies.back().find("remember alpha") != std::string::npos);
+  const std::string archive_path =
+      project + "/.ps5h/sessions/" + project_id + ".json";
+  assert(std::filesystem::exists(archive_path));
+
+  Json reload = Json::object();
+  reload["sessionId"] = project_id;
+  reload["cwd"] = project;
+  const Json reloaded =
+      project_server.handle(request("session/load", reload, 24));
+  assert(reloaded["result"]["sessionId"].as_string() == project_id);
+
+  // The reloaded session keeps the earlier turn, so the next model request
+  // still carries it along with the current project instructions.
+  Json second_prompt = Json::object();
+  second_prompt["sessionId"] = project_id;
+  second_prompt["prompt"] = Json::array();
+  Json second_block = Json::object();
+  second_block["type"] = "text";
+  second_block["text"] = "second turn";
+  second_prompt["prompt"].push_back(second_block);
+  const Json second_turn =
+      project_server.handle(request("session/prompt", second_prompt, 25));
+  assert(second_turn["result"]["stopReason"].as_string() == "end_turn");
+  assert(bodies.back().find("remember alpha") != std::string::npos);
+  assert(bodies.back().find("ACP PROJECT RULE") != std::string::npos);
   return 0;
 }

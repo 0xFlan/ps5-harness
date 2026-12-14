@@ -32,6 +32,12 @@ class SessionArchive {
   bool save(const std::string& session_id, const Json& messages,
             std::string* error);
 
+  // Reloads the saved messages of one session. Returns false when the archive
+  // is unavailable, the id is not usable, or the record fails its bounds. The
+  // read passes the archive root guard and the per-file cap.
+  bool load(const std::string& session_id, Json* messages,
+            std::string* error) const;
+
   // Literal, case-insensitive search across archived messages. The scan stops
   // at max_sessions files and each file is read with a hard cap.
   Json search(const std::string& query, std::size_t limit,

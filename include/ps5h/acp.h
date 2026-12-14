@@ -11,6 +11,7 @@
 #include "ps5h/agent.h"
 #include "ps5h/core.h"
 #include "ps5h/json.h"
+#include "ps5h/paths.h"
 #include "ps5h/recall.h"
 #include "ps5h/session.h"
 
@@ -25,7 +26,8 @@ class AcpServer {
 
   AcpServer(Agent& agent, const AgentOptions& options,
             std::shared_ptr<PermissionManager> permissions,
-            std::shared_ptr<SessionArchive> archive, Writer writer,
+            std::shared_ptr<SessionArchive> archive,
+            const PathGuard& read_guard, Writer writer,
             LogFn log = LogFn());
 
   // Handles one JSON-RPC message. Returns a response object, or null for a
@@ -54,6 +56,13 @@ class AcpServer {
     std::mutex turn;
   };
 
+  bool can_load_sessions() const {
+    return archive_ != nullptr && archive_->enabled();
+  }
+  // Base prompt plus the project instruction chain from the workspace root to
+  // the requested cwd. The same bounded, guarded loader as the CLI is used.
+  std::string prompt_for(const std::string& cwd) const;
+
   Json initialize(const Json& params);
   Json new_session(const Json& params);
   Json load_session(const Json& params);
@@ -71,6 +80,7 @@ class AcpServer {
   AgentOptions options_;
   std::shared_ptr<PermissionManager> permissions_;
   std::shared_ptr<SessionArchive> archive_;
+  PathGuard read_guard_;
   Writer writer_;
   LogFn log_;
   std::mutex write_mutex_;
