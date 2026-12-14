@@ -233,7 +233,7 @@ MCP servers use stdio or HTTP. Each server gets a startup handshake and a
 `tools/list` request. Tools appear as `mcp_<server>_<tool>`. Use
 `allowed_tools` and `denied_tools` to select tools. A denied name always wins.
 HTTP servers need network enabled at startup. Tool calls still pass the agent
-permission gate.
+permission gate. A server-issued `Mcp-Session-Id` is kept on later requests.
 
 ```json
 {

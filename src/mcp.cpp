@@ -746,8 +746,20 @@ bool McpClient::post_http(const Json& message, int timeout_ms, Json* response,
   if (!auth_token_.empty() && !has_authorization) {
     request.headers.emplace_back("Authorization", "Bearer " + auth_token_);
   }
+  {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    if (!http_session_id_.empty()) {
+      request.headers.emplace_back("Mcp-Session-Id", http_session_id_);
+    }
+  }
   request.body = message.dump();
   const HttpResponse http_response = http_(request);
+  const auto session_header = http_response.headers.find("mcp-session-id");
+  if (session_header != http_response.headers.end() &&
+      !session_header->second.empty()) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    http_session_id_ = session_header->second;
+  }
   if (!http_response.error.empty()) {
     if (error != nullptr) *error = "MCP HTTP request failed: " + http_response.error;
     return false;
@@ -836,8 +848,20 @@ bool McpClient::request_http(const std::string& method, const Json& params,
   if (!auth_token_.empty() && !has_authorization) {
     request.headers.emplace_back("Authorization", "Bearer " + auth_token_);
   }
+  {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    if (!http_session_id_.empty()) {
+      request.headers.emplace_back("Mcp-Session-Id", http_session_id_);
+    }
+  }
   request.body = message.dump();
   const HttpResponse http_response = http_(request);
+  const auto session_header = http_response.headers.find("mcp-session-id");
+  if (session_header != http_response.headers.end() &&
+      !session_header->second.empty()) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    http_session_id_ = session_header->second;
+  }
   if (!http_response.error.empty()) {
     if (error != nullptr) *error = "MCP HTTP request failed: " + http_response.error;
     return false;

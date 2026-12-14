@@ -73,6 +73,11 @@ class HttpMcpFixture {
     return last_authorization_;
   }
 
+  std::string last_session() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return last_session_;
+  }
+
  private:
   void serve() {
     while (!stopping_) {
@@ -94,9 +99,11 @@ class HttpMcpFixture {
       if (header_end != std::string::npos) {
         const std::string headers = request.substr(0, header_end);
         const std::string auth = header_value(headers, "authorization");
+        const std::string session = header_value(headers, "mcp-session-id");
         {
           std::lock_guard<std::mutex> lock(mutex_);
           last_authorization_ = auth;
+          last_session_ = session;
         }
         const std::string length = header_value(headers, "content-length");
         if (!length.empty()) content_length = std::strtoul(length.c_str(), nullptr, 10);
@@ -180,15 +187,19 @@ class HttpMcpFixture {
       reply["error"]["code"] = -32601;
       reply["error"]["message"] = "method not found";
     }
-    write_response(fd, 200, "application/json", reply.dump());
+    write_response(fd, 200, "application/json", reply.dump(),
+                   method == "initialize" ? "Mcp-Session-Id: fixture-session\r\n"
+                                          : std::string());
   }
 
   static void write_response(net::Socket fd, int status,
-                             const std::string& type, const std::string& body) {
+                             const std::string& type, const std::string& body,
+                             const std::string& extra_headers = std::string()) {
     const std::string header =
         "HTTP/1.1 " + std::to_string(status) + " OK\r\n" +
         "Content-Type: " + type + "\r\nContent-Length: " +
-        std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
+        std::to_string(body.size()) + "\r\n" + extra_headers +
+        "Connection: close\r\n\r\n";
     const std::string full = header + body;
     std::size_t sent = 0;
     while (sent < full.size()) {
@@ -205,6 +216,7 @@ class HttpMcpFixture {
   std::thread thread_;
   mutable std::mutex mutex_;
   std::string last_authorization_;
+  std::string last_session_;
 };
 
 bool file_exists(const std::string& path) {
@@ -509,6 +521,7 @@ void test_http_transport() {
   assert(error.empty());
   assert(client.tools().size() == 1);
   assert(fixture.last_authorization() == "Bearer test-token");
+  assert(fixture.last_session() == "fixture-session");
 
   const Json echoed = client.call_tool("echo", Json::parse("{\"text\":\"hi\"}"), &error);
   assert(error.empty());

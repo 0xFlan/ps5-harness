@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,6 +59,9 @@ struct HttpResponse {
   long status = 0;
   std::string body;
   std::string error;
+  // Lower-case response header names. Used by MCP Streamable HTTP to keep the
+  // server-issued session id on later requests.
+  std::map<std::string, std::string> headers;
   bool cancelled = false;
 
   bool ok() const { return error.empty() && status >= 200 && status < 300; }

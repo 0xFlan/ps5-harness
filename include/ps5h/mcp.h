@@ -107,6 +107,8 @@ class McpClient {
   UrlPolicy policy_;
   std::function<Json(const Json&)> sampler_;
   std::string auth_token_;
+  std::string http_session_id_;
+  std::mutex session_mutex_;
   std::vector<McpTool> tools_;
   int read_fd_ = -1;
   int write_fd_ = -1;

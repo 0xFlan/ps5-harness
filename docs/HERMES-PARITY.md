@@ -26,7 +26,7 @@ Target: Hermes Agent v1.0.2.
 | Scheduled tasks | Natural-language and cron jobs | One-shot missions | Fallback: missions run once; no cron scheduler |
 | Subagents | Up to 10, isolated context, resume | `delegate` and `swarm`, depth 2, shared budget | Fallback: no child resume |
 | Code execution | Sandboxed Python with tool RPC | `shell` can run Python inside the same permission gate | Fallback: no separate Python tool-RPC bridge |
-| MCP | stdio and HTTP, filters, sampling | stdio and HTTP JSON-RPC, SSE responses, auth headers, startup handshake, `tools/list`, `tools/call`, timeouts, allow and deny filters, sampling callback | Covered |
+| MCP | stdio and HTTP, filters, sampling | stdio and HTTP JSON-RPC, SSE responses, auth headers, session-id propagation, startup handshake, `tools/list`, `tools/call`, timeouts, allow and deny filters, sampling callback | Covered |
 | Messaging | Telegram, Discord, Slack, WhatsApp, Signal and email | Native desktop, console UI and token HTTP API | Fallback: no chat-network bridge |
 | Web and browser | Search and browser automation | `web_search`, `browser_open`, `browser_find`, `browser_links` with URL policy, read guard and size caps | Covered |
 | Voice, vision and media | Voice, image input, image generation, TTS | Browser dictation; `media_transcribe` and `media_vision` with path guard, size caps and network gate | Covered for voice and vision input; no image generation or TTS |
@@ -46,7 +46,7 @@ Target: Hermes Agent v1.0.2.
 | Shell and approvals | Sandboxed shell, approval policies and permission modes | `shell`, manual/smart/never approvals, browser/native/terminal prompts and fail-closed timeout | Covered on host |
 | Network controls | Sandboxed network with rules | Network off by default, opt-in, domain allow and deny lists for shell, web, media and MCP HTTP | Covered on host |
 | Checkpoints | Snapshot, diff, rewind and fork | Checkpoint tools and server endpoints; session fork endpoint and `ChatSession::fork()` | Covered |
-| MCP | stdio, HTTP/SSE, auth and filters | stdio and HTTP/SSE, auth headers, sampling and per-server allow/deny filters | Covered |
+| MCP | stdio, HTTP/SSE, auth and filters | stdio and HTTP/SSE, auth headers, session-id propagation, sampling and per-server allow/deny filters | Covered |
 | Subagents | Isolated contexts, background runs and resume | `delegate` and `swarm` with a shared budget | Fallback: no child resume |
 | Turn control | Token streaming, interrupt and steering | SSE `/api/chat/stream`, cooperative cancel through `/api/chat/cancel`, browser Stop button, native Stop turn buttons and `DesktopClient::chat_stream` in the AppKit, Win32 and GTK3 apps | Covered |
 | Sessions | Continue, resume by id, fork and search | Persisted JSON session, auto-resume, `fork()` and `search()`; server fork and search endpoints | Covered |
@@ -92,7 +92,8 @@ checkpoint and MCP paths use the same gate; they do not add a second policy.
 
 The host suite is `make test`. It includes `stream_test`, `checkpoint_test`,
 `web_tools_test`, `media_tools_test`, `mcp_test`, `permissions_test`,
-`session_test` and `server_test`. The server test starts a real loopback server
+`session_test` and `server_test`. `mcp_test` exercises HTTP auth, a real
+`Mcp-Session-Id` round trip, SSE tool results and sampling. The server test starts a real loopback server
 and exercises SSE streaming, cancel, checkpoint create/list/diff/rewind, session
 fork and session search.
 
@@ -123,10 +124,6 @@ These paths were not run in this work:
   approve/deny API path were tested.
 - A LAN peer turn between two physical machines. Windows CI runs a two-node
   loopback peer test with network enabled.
-- An MCP HTTP server that returns a session id in a response header. The HTTP
-  client does not expose response headers, so the transport does not send
-  `Mcp-Session-Id` back. Servers that do not require it work; this is a known
-  transport limit, not a permission bypass.
 
 The host suite, macOS bundle smoke runs in both modes, and the PS5 package build
 are separate checks. Run `make test`, `PS5Harness --smoke` and the PS5 build

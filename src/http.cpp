@@ -149,6 +149,28 @@ int request_progress_callback(void* user, curl_off_t, curl_off_t, curl_off_t,
   return 0;
 }
 
+std::size_t header_callback(char* data, std::size_t size, std::size_t count,
+                            void* user) {
+  auto* headers = static_cast<std::map<std::string, std::string>*>(user);
+  const std::size_t total = size * count;
+  std::string line(data, total);
+  while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+    line.pop_back();
+  }
+  const std::size_t colon = line.find(':');
+  if (colon == std::string::npos || colon == 0) return total;
+  std::string name = line.substr(0, colon);
+  for (char& c : name) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  std::size_t begin = colon + 1;
+  while (begin < line.size() && (line[begin] == ' ' || line[begin] == '\t')) {
+    ++begin;
+  }
+  (*headers)[name] = line.substr(begin);
+  return total;
+}
+
 struct TransferState {
   ProgressFn progress;
   CancelFn cancel;
@@ -200,6 +222,8 @@ HttpFn make_http_client() {
     curl_slist* resolve = apply_common(curl, request, headers);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_callback);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &response.headers);
     if (request.should_cancel) {
       curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
       curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, request_progress_callback);
