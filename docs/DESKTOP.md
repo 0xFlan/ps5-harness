@@ -67,6 +67,13 @@ Closing the window stops the child backend and exits the app.
 
 - A left sidebar with **Workspace**, **Activity**, **Tools**, **Compute** and
   **Model**.
+- A **History** column under the sidebar. It lists every saved conversation,
+  newest first, with the title, session id, turn count, update time and
+  directory. The open conversation is highlighted. Click a row to reopen its
+  transcript; the next turn is saved under the same id. The list refreshes at
+  start, after a turn, after Fork and after New session. The AppKit and Win32
+  windows use the same archive, restore path and row code; the PS5 browser
+  workspace shows the same list.
 - A centre conversation with a transcript and message composer.
 - A right inspector with details for the selected section.
 - Native refresh, send, new-session, compute-use and compute-stop controls.
@@ -163,11 +170,17 @@ The same values can come from `sandbox` and `approvals` in the config, or from
   `127.0.0.1`, returns `404` for `/`, `/index.html`, `/favicon.ico` and
   `/tile-icon.png`, and does not print a browser URL or token. It keeps the
   token-protected `/api/*` JSON routes that the native window needs.
-- The macOS window was checked locally with an AppKit snapshot. In CI the
-  Windows job runs `PS5 Harness.exe --smoke` from the staged bundle with only
-  `%SystemRoot%` and `%SystemRoot%\System32` on `PATH`, so every runtime DLL
-  must come from the bundle itself. No Windows desktop session shows the
-  window yet. Linux GTK was linked and its `--smoke` path ran against the
-  backend; no Linux desktop session was available for a live window check.
+- The macOS window was checked locally with an AppKit snapshot and two seeded
+  conversations: the History column showed both rows with their ids, one turn,
+  UTC update time and directory, and `--open <id>` restored that transcript
+  and highlighted the row. `--open` is an automation aid for this check. In CI
+  the Windows job runs `PS5 Harness.exe --smoke` from the staged bundle with
+  only `%SystemRoot%` and `%SystemRoot%\System32` on `PATH`, so every runtime
+  DLL must come from the bundle itself. No Windows desktop session shows the
+  window yet; the Win32 history column and reopen path compile warning-clean
+  under MinGW and are covered by `desktop_sessions_test`. Linux GTK was linked
+  and its `--smoke` path ran against the backend; no Linux desktop session was
+  available for a live window check. The GTK window does not have the history
+  column yet.
 - PS5 hardware remains a separate target. This bundle does not replace the
   console package.

@@ -1,5 +1,7 @@
 #include "ps5h/desktop_client.h"
 
+#include "ps5h/desktop_sessions.h"
+
 #include "ps5h/net.h"
 #include "ps5h/platform.h"
 
@@ -402,6 +404,12 @@ Json DesktopClient::post(const std::string& path, const Json& body,
 }
 
 Json DesktopClient::state(std::string* error) { return get("/api/state", error); }
+Json DesktopClient::sessions(std::string* error) {
+  return get("/api/sessions", error);
+}
+Json DesktopClient::open_session(const std::string& id, std::string* error) {
+  return post("/api/sessions/open", desktop_open_session_body(id), error, 60);
+}
 Json DesktopClient::peers(std::string* error) { return get("/api/peers", error); }
 Json DesktopClient::compute(std::string* error) { return get("/api/compute", error); }
 Json DesktopClient::model(std::string* error) { return get("/api/model", error); }

@@ -36,6 +36,10 @@ class DesktopClient {
             long timeout_seconds = 900);
 
   Json state(std::string* error);
+  Json sessions(std::string* error);
+  // Reopens one archived conversation in the backend session. The next turn
+  // is saved under the same id.
+  Json open_session(const std::string& id, std::string* error);
   Json peers(std::string* error);
   Json compute(std::string* error);
   Json model(std::string* error);

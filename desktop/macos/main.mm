@@ -1,15 +1,18 @@
 #import <Cocoa/Cocoa.h>
 
 #include "ps5h/desktop_client.h"
+#include "ps5h/desktop_sessions.h"
 #include "ps5h/json.h"
 
 #include <atomic>
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using ps5h::DesktopClient;
+using ps5h::DesktopSessionRow;
 using ps5h::Json;
 
 namespace {
@@ -86,7 +89,7 @@ std::string Trim(const std::string& text) {
 
 }  // namespace
 
-@interface AppDelegate : NSObject <NSApplicationDelegate, NSTextFieldDelegate, NSWindowDelegate>
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSTextFieldDelegate, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @property(nonatomic, strong) NSWindow* window;
 @property(nonatomic, strong) NSTextView* transcript;
 @property(nonatomic, strong) NSTextField* input;
@@ -106,8 +109,12 @@ std::string Trim(const std::string& text) {
 @property(nonatomic, strong) NSButton* returnButton;
 @property(nonatomic, strong) NSTimer* timer;
 @property(nonatomic, strong) NSMutableArray<NSButton*>* navButtons;
+@property(nonatomic, strong) NSTableView* sessionTable;
+@property(nonatomic) BOOL applyingSelection;
+@property(nonatomic) BOOL opening;
 @property(nonatomic, copy) NSString* panel;
 @property(nonatomic, copy) NSString* snapshotPath;
+@property(nonatomic, copy) NSString* openId;
 @property(nonatomic, copy) NSString* approvalShown;
 @property(nonatomic) BOOL ready;
 @property(nonatomic) BOOL polling;
@@ -122,14 +129,17 @@ std::string Trim(const std::string& text) {
   Json _peers;
   Json _compute;
   Json _model;
+  std::vector<DesktopSessionRow> _sessions;
 }
 
 - (instancetype)initWithArgs:(const std::vector<std::string>&)args
-                   snapshot:(NSString*)snapshot {
+                   snapshot:(NSString*)snapshot
+                       open:(NSString*)open {
   self = [super init];
   if (self) {
     _extraArgs = args;
     _snapshotPath = [snapshot copy];
+    self.openId = [open copy];
     _panel = @"workspace";
     _approvalShown = @"";
     _workQueue = dispatch_queue_create("dev.ps5h.desktop", DISPATCH_QUEUE_SERIAL);
@@ -174,6 +184,15 @@ std::string Trim(const std::string& text) {
       strongSelf.connection.textColor = GoodColor();
       strongSelf.status.stringValue = @"Connecting · starting";
       [strongSelf pollNow];
+      [strongSelf refreshSessions];
+      if (strongSelf.openId.length > 0) {
+        const std::string openId = strongSelf.openId.UTF8String;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)),
+                       dispatch_get_main_queue(), ^{
+          AppDelegate* owner = weakSelf;
+          if (owner != nil) [owner openSession:openId];
+        });
+      }
       strongSelf.timer = [NSTimer scheduledTimerWithTimeInterval:2.0
                                                           target:strongSelf
                                                         selector:@selector(pollNow)
@@ -311,15 +330,34 @@ std::string Trim(const std::string& text) {
     (void)keys[i];
   }
 
-  NSView* spacer = [[NSView alloc] init];
-  [spacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
-  [stack addArrangedSubview:spacer];
-  [NSLayoutConstraint activateConstraints:@[
-    [spacer.heightAnchor constraintGreaterThanOrEqualToConstant:20],
-  ]];
+  NSTextField* historyLabel = Label(@"History", 9, DimColor(), YES);
+  [stack addArrangedSubview:historyLabel];
+  [stack setCustomSpacing:5 afterView:historyLabel];
+
+  self.sessionTable = [[NSTableView alloc] init];
+  self.sessionTable.headerView = nil;
+  self.sessionTable.backgroundColor = [NSColor clearColor];
+  self.sessionTable.gridStyleMask = NSTableViewGridNone;
+  self.sessionTable.intercellSpacing = NSMakeSize(0, 3);
+  self.sessionTable.rowHeight = 70;
+  self.sessionTable.allowsEmptySelection = YES;
+  self.sessionTable.focusRingType = NSFocusRingTypeNone;
+  NSTableColumn* historyColumn = [[NSTableColumn alloc] initWithIdentifier:@"session"];
+  historyColumn.width = 198;
+  [self.sessionTable addTableColumn:historyColumn];
+  self.sessionTable.dataSource = self;
+  self.sessionTable.delegate = self;
+  NSScrollView* historyScroll = Scroll(self.sessionTable);
+  [historyScroll setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+  [historyScroll.heightAnchor constraintGreaterThanOrEqualToConstant:140].active = YES;
+  [stack addArrangedSubview:historyScroll];
+  [historyScroll.widthAnchor constraintEqualToConstant:198].active = YES;
 
   self.connection = Label(@"Starting local harness…", 11, MutedColor());
   [stack addArrangedSubview:self.connection];
+  [NSLayoutConstraint activateConstraints:@[
+    [stack.bottomAnchor constraintEqualToAnchor:sidebar.bottomAnchor constant:-16],
+  ]];
 }
 
 - (void)buildCenter:(NSView*)center {
@@ -475,6 +513,7 @@ std::string Trim(const std::string& text) {
       strongSelf.transcript.string = @"";
       [strongSelf appendTranscript:@"New session. The workspace is ready." role:@"HARNESS"];
       [strongSelf pollNow];
+      [strongSelf refreshSessions];
     });
   });
 }
@@ -482,6 +521,7 @@ std::string Trim(const std::string& text) {
 - (void)refreshPressed:(id)sender {
   (void)sender;
   [self pollNow];
+  [self refreshSessions];
 }
 
 - (void)forkPressed:(id)sender {
@@ -499,6 +539,7 @@ std::string Trim(const std::string& text) {
       if (strongSelf == nil) return;
       strongSelf.status.stringValue = String(message);
       [strongSelf pollNow];
+      [strongSelf refreshSessions];
     });
   });
 }
@@ -572,6 +613,7 @@ std::string Trim(const std::string& text) {
         strongSelf.errorLabel.hidden = NO;
       }
       [strongSelf pollNow];
+      [strongSelf refreshSessions];
     });
   });
 }
@@ -677,6 +719,146 @@ std::string Trim(const std::string& text) {
         strongSelf.errorLabel.hidden = NO;
       }
       [strongSelf pollNow];
+    });
+  });
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification*)notification {
+  (void)notification;
+  if (self.applyingSelection) return;
+  const NSInteger row = self.sessionTable.selectedRow;
+  if (row < 0 || row >= (NSInteger)_sessions.size()) return;
+  if (_sessions[static_cast<std::size_t>(row)].active) return;
+  [self openSession:_sessions[static_cast<std::size_t>(row)].id];
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView {
+  (void)tableView;
+  return (NSInteger)_sessions.size();
+}
+
+- (NSView*)tableView:(NSTableView*)tableView
+   viewForTableColumn:(NSTableColumn*)tableColumn
+                  row:(NSInteger)row {
+  (void)tableColumn;
+  if (row < 0 || row >= (NSInteger)_sessions.size()) return nil;
+  NSTableCellView* cell = [tableView makeViewWithIdentifier:@"session-row" owner:self];
+  if (cell == nil) {
+    cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 198, 70)];
+    cell.identifier = @"session-row";
+    NSTextField* title = Label(@"", 11, InkColor(), YES);
+    title.tag = 1001;
+    title.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSTextField* identifier = Label(@"", 9, MutedColor());
+    identifier.tag = 1002;
+    identifier.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSTextField* meta = Label(@"", 9, MutedColor());
+    meta.tag = 1003;
+    meta.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSTextField* path = Label(@"", 9, DimColor());
+    path.tag = 1004;
+    path.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    for (NSTextField* field in @[title, identifier, meta, path]) [cell addSubview:field];
+    [NSLayoutConstraint activateConstraints:@[
+      [title.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:8],
+      [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-8],
+      [title.topAnchor constraintEqualToAnchor:cell.topAnchor constant:5],
+      [identifier.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+      [identifier.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
+      [identifier.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:1],
+      [meta.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+      [meta.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
+      [meta.topAnchor constraintEqualToAnchor:identifier.bottomAnchor constant:1],
+      [path.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+      [path.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
+      [path.topAnchor constraintEqualToAnchor:meta.bottomAnchor constant:1],
+    ]];
+  }
+  const DesktopSessionRow& session = _sessions[static_cast<std::size_t>(row)];
+  [(NSTextField*)[cell viewWithTag:1001] setStringValue:String(session.title)];
+  [(NSTextField*)[cell viewWithTag:1002] setStringValue:String(session.id)];
+  [(NSTextField*)[cell viewWithTag:1003]
+      setStringValue:String(ps5h::desktop_session_meta(session))];
+  [(NSTextField*)[cell viewWithTag:1004]
+      setStringValue:String(ps5h::desktop_session_directory(session))];
+  cell.toolTip = String(ps5h::desktop_session_directory(session));
+  return cell;
+}
+
+- (void)refreshSessions {
+  if (!self.ready) return;
+  __weak AppDelegate* weakSelf = self;
+  dispatch_async(_workQueue, ^{
+    AppDelegate* strongSelf = weakSelf;
+    if (strongSelf == nil) return;
+    std::string error;
+    const Json reply = strongSelf->_client->sessions(&error);
+    if (!error.empty()) return;
+    auto rows = ps5h::desktop_session_rows(reply);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      AppDelegate* owner = weakSelf;
+      if (owner == nil) return;
+      owner->_sessions = std::move(rows);
+      owner.applyingSelection = YES;
+      [owner.sessionTable reloadData];
+      NSInteger active = -1;
+      for (std::size_t i = 0; i < owner->_sessions.size(); ++i) {
+        if (owner->_sessions[i].active) {
+          active = static_cast<NSInteger>(i);
+          break;
+        }
+      }
+      if (active >= 0) {
+        [owner.sessionTable selectRowIndexes:[NSIndexSet indexSetWithIndex:static_cast<NSUInteger>(active)]
+                            byExtendingSelection:NO];
+        [owner.sessionTable scrollRowToVisible:active];
+      } else {
+        [owner.sessionTable deselectAll:nil];
+      }
+      owner.applyingSelection = NO;
+    });
+  });
+}
+
+- (void)openSession:(std::string)sessionId {
+  if (!self.ready || self.busy || self.opening) return;
+  self.opening = YES;
+  self.status.stringValue = @"Opening saved session…";
+  const std::string id = sessionId;
+  __weak AppDelegate* weakSelf = self;
+  dispatch_async(_workQueue, ^{
+    AppDelegate* strongSelf = weakSelf;
+    if (strongSelf == nil) return;
+    std::string error;
+    const Json reply = strongSelf->_client->open_session(id, &error);
+    auto messages = ps5h::desktop_session_messages(reply);
+    const bool ok = error.empty() && reply["ok"].as_bool(false);
+    const std::string failure =
+        error.empty() ? reply["error"].as_string("open failed") : error;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      AppDelegate* owner = weakSelf;
+      if (owner == nil) return;
+      owner.opening = NO;
+      if (!ok) {
+        owner.errorLabel.stringValue = String(failure);
+        owner.errorLabel.hidden = NO;
+        owner.status.stringValue = @"Open failed";
+        return;
+      }
+      owner.transcript.string = @"";
+      for (const ps5h::DesktopMessage& message : messages) {
+        [owner appendTranscript:String(message.content)
+                            role:message.role == "user" ? @"YOU" : @"HARNESS"];
+      }
+      if (messages.empty()) {
+        [owner appendTranscript:@"The saved session has no visible messages."
+                            role:@"HARNESS"];
+      }
+      owner.errorLabel.hidden = YES;
+      owner.status.stringValue =
+          [NSString stringWithFormat:@"Opened %@", String(id)];
+      [owner pollNow];
+      [owner refreshSessions];
     });
   });
 }
@@ -920,12 +1102,15 @@ int main(int argc, const char* argv[]) {
   std::vector<std::string> extra;
   bool smoke = false;
   std::string snapshot;
+  std::string open_session;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--smoke") {
       smoke = true;
     } else if (arg == "--snapshot" && i + 1 < argc) {
       snapshot = argv[++i];
+    } else if (arg == "--open" && i + 1 < argc) {
+      open_session = argv[++i];
     } else if (arg == "--help" || arg == "-h") {
       PrintUsage();
       return 0;
@@ -940,7 +1125,8 @@ int main(int argc, const char* argv[]) {
     [application setActivationPolicy:NSApplicationActivationPolicyRegular];
     AppDelegate* delegate = [[AppDelegate alloc]
         initWithArgs:extra
-        snapshot:snapshot.empty() ? nil : String(snapshot)];
+        snapshot:snapshot.empty() ? nil : String(snapshot)
+        open:open_session.empty() ? nil : String(open_session)];
     application.delegate = delegate;
     [application run];
   }

@@ -700,6 +700,23 @@ int main() {
   assert(missing_open.find("400") != std::string::npos);
   assert(missing_open.find("no saved session") != std::string::npos);
 
+  // A turn after reopening is saved under the same id and increases its user
+  // turn count. This is the write-back the native history rows rely on.
+  // The native windows stream their turns, so use the same route here.
+  const std::string reopened_turn =
+      request(port, "POST", "/api/chat/stream", token,
+              "{\"message\":\"after reopening\"}");
+  assert(reopened_turn.find("200 OK") != std::string::npos);
+  assert(reopened_turn.find("event: done") != std::string::npos);
+  const Json sessions_after = Json::parse(
+      body_of(request(port, "GET", "/api/sessions", token)));
+  bool appended = false;
+  for (const Json& row : sessions_after["sessions"].items()) {
+    if (row["id"].as_string() != "sess-server-archive") continue;
+    appended = row["turns"].as_number() == 2 && row["active"].as_bool(false);
+  }
+  assert(appended);
+
   // A peer session runs a full turn through the same agent and session as a
   // browser turn. The reply must name this node and carry the answer.
   const std::string peer_turn = request(

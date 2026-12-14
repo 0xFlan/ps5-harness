@@ -49,7 +49,7 @@ Target: Hermes Agent v1.0.2.
 | MCP | stdio, HTTP/SSE, auth and filters | stdio and HTTP/SSE, auth headers, session-id propagation, sampling and per-server allow/deny filters | Covered |
 | Subagents | Isolated contexts, background runs and resume | `delegate` and `swarm` with a shared budget, bounded child store and `resume_id` | Covered; `subagent_test` resumes the same child id and checks profile binding |
 | Turn control | Token streaming, interrupt and steering | SSE `/api/chat/stream`, cooperative cancel through `/api/chat/cancel`, browser Stop button, native Stop turn buttons and `DesktopClient::chat_stream` in the AppKit, Win32 and GTK3 apps | Covered |
-| Sessions | Continue, resume by id, list, fork and search | CLI `--continue` reopens the newest archived session for the current directory and `--resume <id>` reopens one by id; both restore the saved turns and project instructions and write back to the same record. `--list-sessions` prints id, user turns, update time and directory newest first. The browser workspace shows the same rows in its left column and reopens one with `/api/sessions/open`. The server keeps a JSON session; `fork()` and `search()` exist | Covered; `e2e_agent_test` covers newest-for-cwd, multi-turn restore, resume-then-continue, listing order and fields, and unknown, deleted and corrupt ids; `server_test` covers `/api/sessions` and `/api/sessions/open` |
+| Sessions | Continue, resume by id, list, fork and search | CLI `--continue` reopens the newest archived session for the current directory and `--resume <id>` reopens one by id; both restore the saved turns and project instructions and write back to the same record. `--list-sessions` prints id, user turns, update time and directory newest first. The browser workspace and the AppKit and Win32 windows show the same rows in a left history column; clicking one reopens it with `/api/sessions/open`, the open row is highlighted, and the next turn is saved under that id. The server keeps a JSON session; `fork()` and `search()` exist | Covered; `e2e_agent_test` covers newest-for-cwd, multi-turn restore, resume-then-continue, listing order and fields, and unknown, deleted and corrupt ids; `server_test` covers `/api/sessions`, `/api/sessions/open` and a streamed turn after reopening; `desktop_sessions_test` covers the native list and reopen client path |
 | Memory | Cross-session recall and topic files | Bounded `MEMORY.md` and `USER.md`, session search, bounded archive and `memory_recall` | Covered; `recall_test` covers archive search and read-only refusal |
 | Hooks and automation | Lifecycle hooks, schedules and background jobs | Config-driven lifecycle hooks, one-shot missions and swarms; no scheduler daemon | Covered for hooks (`hooks_test`); schedules are Different by the no-always-on constraint |
 | Model controls | Aliases, reasoning effort and fallback chains | Runtime model switch, token and step budgets | Different: no alias table or fallback chain |
@@ -114,19 +114,25 @@ read-only mode and the `session/request_permission` allow round trip.
 `--list-sessions`: it checks newest-for-cwd selection, multi-turn history, the
 resume-then-continue union, listing order with the directory and turn count,
 and non-zero exits for unknown, deleted and corrupt ids. `server_test` lists a
-seeded record through `/api/sessions`, reopens it through `/api/sessions/open`
-and checks the unknown-id failure.
+seeded record through `/api/sessions`, reopens it through `/api/sessions/open`,
+checks the unknown-id failure, then streams a turn and checks the same id gains
+a user turn. `desktop_sessions_test` seeds two records, lists them through
+`DesktopClient::sessions`, reopens one through `DesktopClient::open_session`,
+checks the active row and the unknown-id error.
 
 Local gate on 2026-12-14: `make clean && make -j4 test` passed, including the
 new CLI resume and listing tests; the resume tests failed against the saved
 pre-change binary with `unknown option: --continue`; `--list-sessions` printed
 two seeded records newest first with id, user turns, UTC update time and
 directory; the browser page showed both rows with `1 turn` and opened one
-through `/api/sessions/open` with a 200 reply and the restored transcript; a
-real `./build/harness --acp` initialize request returned the v1 capability
+through `/api/sessions/open` with a 200 reply and the restored transcript; the
+macOS app window showed two seeded rows with their ids, turn counts, UTC times
+and directories, and `--open` restored one transcript and highlighted its row;
+a real `./build/harness --acp` initialize request returned the v1 capability
 object; `make desktop-bundle` and `PS5Harness --smoke` passed in
-workspace-write; the PS5 package build produced a 22,398,816-byte `eboot.bin`;
-and the changed sources and tests passed MinGW `-Werror -fsyntax-only` checks.
+workspace-write; the PS5 package build produced a 22,406,048-byte `eboot.bin`;
+and the changed sources and tests passed MinGW `-Werror -fsyntax-only` checks,
+including the Win32 window source.
 
 The PS5 package build is:
 

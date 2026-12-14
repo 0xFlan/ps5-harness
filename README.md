@@ -32,8 +32,8 @@ The harness runs on your machine. It has no project-operated backend.
   saved ids newest first, with turn count, update time and directory. The resume
   flags restore the saved conversation and project instructions, then write the
   new turn back to the same record. They need workspace-write or full-access.
-  The browser workspace lists saved conversations in its left column and opens
-  one on click.
+  The browser workspace, the macOS app and the Windows app list saved
+  conversations in a left column, newest first, and open one on click.
 - **Run lifecycle hooks.** Configure bounded shell hooks for session start,
   user prompt, pre/post tool, stop and subagent stop. Every hook uses the same
   approvals, sandbox, cwd guard and network policy as the shell tool; plan mode
