@@ -553,7 +553,7 @@ void test_sampling(const std::string& fixture) {
   config.args = {"--sampling", "--sampling-marker", marker};
   config.startup_timeout_ms = 5000;
   config.call_timeout_ms = 5000;
-  bool called = false;
+  std::atomic<bool> called{false};
   McpClient client(config);
   client.set_sampler([&called](const Json& params) -> Json {
     called = true;
@@ -566,19 +566,22 @@ void test_sampling(const std::string& fixture) {
   });
   std::string error;
   assert(client.start(&error));
-  for (int attempt = 0; attempt < 100 && !file_exists(marker); ++attempt) {
+  // The fixture creates the marker before it writes it. Wait for the content,
+  // not just the file, so a slow runner cannot read an empty marker.
+  auto marker_text = [&marker]() {
+    FILE* file = std::fopen(marker.c_str(), "rb");
+    if (file == nullptr) return std::string();
+    char buffer[4096];
+    const std::size_t got = std::fread(buffer, 1, sizeof buffer - 1, file);
+    std::fclose(file);
+    return std::string(buffer, got);
+  };
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    if (marker_text().find("9001") != std::string::npos) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
-  assert(called);
-  assert(file_exists(marker));
-  std::string answer;
-  FILE* file = std::fopen(marker.c_str(), "rb");
-  assert(file != nullptr);
-  char buffer[4096];
-  const std::size_t got = std::fread(buffer, 1, sizeof buffer - 1, file);
-  std::fclose(file);
-  buffer[got] = '\0';
-  answer = buffer;
+  assert(called.load());
+  const std::string answer = marker_text();
   assert(answer.find("9001") != std::string::npos);
   assert(answer.find("sampled answer") != std::string::npos);
   client.stop();
