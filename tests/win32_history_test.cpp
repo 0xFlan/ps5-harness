@@ -321,6 +321,11 @@ int main() {
   assert(listed.rows[0].cwd == canonical_text(workspace));
   assert(listed.rows[0].turns == 1);
   assert(listed.rows[0].updated > 0);
+  const std::string meta = desktop_session_meta(listed.rows[0]);
+  assert(meta.find("1 turn") != std::string::npos);
+  assert(meta.find("UTC") != std::string::npos);
+  assert(desktop_session_directory(listed.rows[0]) ==
+         canonical_text(workspace));
 
   WNDCLASSEXW window_class{};
   window_class.cbSize = sizeof window_class;
@@ -342,6 +347,13 @@ int main() {
   MoveWindow(panel.control(), 10, 10, 300, 200, TRUE);
   panel.set_rows(listed.rows);
   assert(SendMessageW(panel.control(), LB_GETCOUNT, 0, 0) == 2);
+  for (std::size_t i = 0; i < listed.rows.size(); ++i) {
+    wchar_t text[512]{};
+    assert(SendMessageW(panel.control(), LB_GETTEXT, static_cast<WPARAM>(i),
+                        reinterpret_cast<LPARAM>(text)) > 0);
+    assert(std::wstring(text).find(i == 0 ? L"newer" : L"older") !=
+           std::wstring::npos);
+  }
   assert(SendMessageW(panel.control(), LB_GETCURSEL, 0, 0) ==
          static_cast<LRESULT>(-1));
   // Row zero is not active yet: its text renders on the panel background.
