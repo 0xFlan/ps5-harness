@@ -82,6 +82,14 @@ bool write_file(const std::string& path, const std::string& text) {
   return ok && closed;
 }
 
+bool replace_file(const std::string& from, const std::string& to) {
+#if defined(_WIN32)
+  // The Windows CRT rename does not replace an existing file.
+  ::remove(to.c_str());
+#endif
+  return std::rename(from.c_str(), to.c_str()) == 0;
+}
+
 Json failure(const std::string& error) {
   Json out = Json::object();
   out["ok"] = false;
@@ -222,7 +230,7 @@ bool SessionArchive::save(const std::string& session_id, const Json& messages,
     return false;
   }
   const std::string temporary = path + ".tmp";
-  if (!write_file(temporary, encoded) || std::rename(temporary.c_str(), path.c_str()) != 0) {
+  if (!write_file(temporary, encoded) || !replace_file(temporary, path)) {
     ::remove(temporary.c_str());
     if (error != nullptr) *error = "cannot write the session archive";
     return false;

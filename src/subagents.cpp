@@ -70,6 +70,14 @@ bool write_file(const std::string& path, const std::string& text) {
   return ok && closed;
 }
 
+bool replace_file(const std::string& from, const std::string& to) {
+#if defined(_WIN32)
+  // The Windows CRT rename does not replace an existing file.
+  ::remove(to.c_str());
+#endif
+  return std::rename(from.c_str(), to.c_str()) == 0;
+}
+
 }  // namespace
 
 SubagentStore::SubagentStore(std::string directory,
@@ -158,8 +166,7 @@ bool SubagentStore::save(const std::string& child_id,
     return false;
   }
   const std::string temporary = path + ".tmp";
-  if (!write_file(temporary, encoded) ||
-      std::rename(temporary.c_str(), path.c_str()) != 0) {
+  if (!write_file(temporary, encoded) || !replace_file(temporary, path)) {
     ::remove(temporary.c_str());
     if (error != nullptr) *error = "cannot write the subagent record";
     return false;

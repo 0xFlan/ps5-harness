@@ -110,6 +110,12 @@ int main() {
   assert(bodies.size() == 2);
   assert(bodies[1].find("first task") != std::string::npos);
   assert(bodies[1].find("answer 1") != std::string::npos);
+  // The resumed turn must replace the stored transcript on every host.
+  std::string saved_profile;
+  Json saved_messages;
+  assert(store->load(child_id, &saved_profile, &saved_messages, nullptr));
+  assert(saved_messages.dump().find("second task") != std::string::npos);
+  assert(saved_profile == "helper");
 
   // A child id cannot be reused under a different profile.
   write_text(root + "/agents/other.json", R"({"system_prompt":"OTHER"})");

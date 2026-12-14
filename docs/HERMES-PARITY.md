@@ -20,11 +20,11 @@ Target: Hermes Agent v1.0.2.
 | Sandbox modes | Read-only, workspace and full access | Read-only, workspace-write and full-access with OS enforcement where present; permissions-only fallback is labelled `unsandboxed` | Covered on host |
 | Network control | Policy and allow lists | Off by default outside full access. Domain allow and deny lists for shell, web, media and MCP HTTP. | Covered on host |
 | Skills | `agentskills.io` format, self-created and self-improved | Local `SKILL.md` packs and six built-in packs | Different: packs are loaded from disk; the agent cannot create or improve one |
-| Persistent memory | `MEMORY.md`, `USER.md`, cross-session recall and providers | Bounded `MEMORY.md` and `USER.md`, read, search, append and replace, prompt injection, a bounded session archive and the read-only `memory_recall` tool | Covered; `memory_test` and `recall_test` cover writes, search, read-only denial and pruning |
+| Persistent memory | `MEMORY.md`, `USER.md`, cross-session recall and providers | Bounded `MEMORY.md` and `USER.md`, read, search, append and replace, prompt injection, a bounded session archive and the read-only `memory_recall` tool | Covered; `memory_test` and `recall_test` cover writes, search, read-only denial, record replacement and pruning |
 | Context files | `AGENTS.md`, `CLAUDE.md`, `.hermes.md`, `SOUL.md` | Root-to-cwd `.hermes.md`, `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, `SOUL.md` and `.cursorrules`, plus bounded cycle-safe `@imports`; 16 KiB per file and 32 KiB total | Covered; `context_test` covers nested files, imports, cycles and symlink escape |
 | Checkpoints | Snapshot and rollback | `checkpoint_create`, `checkpoint_list`, `checkpoint_diff`, `checkpoint_rewind`; bounded snapshots under `.ps5h/checkpoints`; server create/list/diff/rewind endpoints | Covered |
 | Scheduled tasks | Natural-language and cron jobs ([Claude Code scheduled tasks](https://code.claude.com/docs/en/scheduled-tasks)) | Bounded one-shot missions and lifecycle hooks; no always-on daemon by design | Different: this harness does not add a scheduler process; use cron or a launcher for recurring work |
-| Subagents | Up to 10, isolated context, resume | `delegate` and `swarm`, depth 2, shared budget, bounded child store and `resume_id` | Covered; `subagent_test` resumes a transcript and checks the read-only fallback |
+| Subagents | Up to 10, isolated context, resume | `delegate` and `swarm`, depth 2, shared budget, bounded child store and `resume_id` | Covered; `subagent_test` resumes a transcript, checks profile binding, record replacement and the read-only fallback |
 | Code execution | Sandboxed Python with tool RPC | `shell` can run Python inside the same permission gate | Different: no separate Python tool-RPC bridge |
 | MCP | stdio and HTTP, filters, sampling | stdio and HTTP JSON-RPC, SSE responses, auth headers, session-id propagation, startup handshake, `tools/list`, `tools/call`, timeouts, allow and deny filters, sampling callback | Covered |
 | Messaging | Telegram, Discord, Slack, WhatsApp, Signal and email; [Claude Code channels](https://code.claude.com/docs/en/channels) | Native desktop, console UI, token HTTP API and LAN peer turns; no chat-network bridge | Different: a chat bridge would add an always-on inbound listener, which this mission excludes |
@@ -103,8 +103,9 @@ a real loopback server and exercises SSE streaming, cancel, checkpoint
 create/list/diff/rewind, session fork and session search. `hooks_test` drives
 real lifecycle events through the permission layer. `context_test` covers the
 root-to-cwd chain, imports, cycles and symlink escape. `recall_test` covers the
-bounded archive, literal recall and read-only refusal. `subagent_test` resumes a
-child and checks the read-only fallback. `acp_test` covers initialize,
+bounded archive, literal recall, record replacement and read-only refusal.
+`subagent_test` resumes a child, checks record replacement and the read-only
+fallback. `acp_test` covers initialize,
 session/new, streamed prompt updates, a tool call denied by read-only mode and
 the `session/request_permission` allow round trip.
 

@@ -79,6 +79,12 @@ int main() {
   assert(prompt.find("sess-alpha") != std::string::npos);
   assert(prompt.find("alpha deploy decision") != std::string::npos);
 
+  // Replacing an existing session record must work on every host.
+  assert(archive.save("sess-alpha", conversation("alpha replaced"), &error));
+  Json replaced_args = Json::object();
+  replaced_args["query"] = "replaced";
+  assert(recall.handler(replaced_args)["count"].as_number() == 2);
+
   // Read-only mode refuses the archive write at the same gate as fs_write.
   const std::string readonly_dir = workspace + "/readonly";
   auto readonly = std::make_shared<PermissionManager>(
