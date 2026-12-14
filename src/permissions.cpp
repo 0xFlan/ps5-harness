@@ -53,7 +53,9 @@ bool bwrap_usable() {
   // user namespaces are disabled, so every command fails at startup. Probe the
   // exact namespace operation once and report no backend when it is refused.
   static const bool usable =
-      std::system("bwrap --ro-bind / / -- /bin/true >/dev/null 2>&1") == 0;
+      std::system("bwrap --die-with-parent --ro-bind / / --bind /tmp /tmp "
+                  "--dev /dev --proc /proc --unshare-net --chdir /tmp -- "
+                  "/bin/true >/dev/null 2>&1") == 0;
   return usable;
 }
 #endif
