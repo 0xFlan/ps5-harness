@@ -258,7 +258,8 @@ use `peer_list`, `peer_ask` or the Tools panel.
 A node with `--local-model --share-compute` can offer its on-device model to
 linked peers. A peer can use that model with `--compute-peer` or the Compute
 panel. Model compute is shared. Files, tools and session content stay on the
-caller.
+caller. Peer calls use the network, so start the caller with `--network` when
+it runs in `workspace-write` or `read-only`.
 
 ```bash
 ./build/harness --local-model --local-model-path model.gguf \
