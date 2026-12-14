@@ -1,0 +1,209 @@
+// Host tests for the MCP stdio client. They use a local fixture process, so no
+// network and no credentials are needed. The fixture path is argv[1] (the
+// Makefile passes build/mcp_fixture with the platform suffix).
+
+#include <chrono>
+#include <cassert>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "ps5h/json.h"
+#include "ps5h/mcp.h"
+
+using namespace ps5h;
+
+namespace {
+
+const McpTool* find_tool(const std::vector<McpTool>& tools,
+                         const std::string& name) {
+  for (const McpTool& tool : tools) {
+    if (tool.name == name) return &tool;
+  }
+  return nullptr;
+}
+
+void test_config() {
+  std::vector<McpServerConfig> servers;
+  std::string error;
+  Json list = Json::parse(
+      "[{\"name\":\"fixture\",\"command\":\"python3\","
+      "\"args\":[\"-u\",\"server.py\"],\"env\":{\"MCP_TEST\":\"1\"},"
+      "\"startup_timeout_ms\":2000,\"call_timeout_ms\":4000}]");
+  assert(mcp_configs_from_json(list, &servers, &error));
+  assert(servers.size() == 1);
+  assert(servers[0].name == "fixture");
+  assert(servers[0].args.size() == 2);
+  assert(servers[0].env.at("MCP_TEST") == "1");
+  assert(servers[0].startup_timeout_ms == 2000);
+  assert(servers[0].call_timeout_ms == 4000);
+
+  assert(mcp_configs_from_json(Json::array(), &servers, &error));
+  assert(servers.empty());
+
+  assert(!mcp_configs_from_json(Json::parse("[{\"name\":\"bad name\","
+                                            "\"command\":\"x\"}]"),
+                                &servers, &error));
+  assert(!error.empty());
+  assert(!mcp_configs_from_json(Json::parse("[{\"name\":\"x\","
+                                            "\"command\":\"\"}]"),
+                                &servers, &error));
+  assert(!mcp_configs_from_json(Json::parse("[{\"name\":\"x\","
+                                            "\"command\":\"c\","
+                                            "\"call_timeout_ms\":10}]"),
+                                &servers, &error));
+  assert(!mcp_configs_from_json(Json::parse("{}"), &servers, &error));
+}
+
+void test_discovery_and_calls(const std::string& fixture) {
+  McpServerConfig config;
+  config.name = "fixture";
+  config.command = fixture;
+  config.startup_timeout_ms = 5000;
+  config.call_timeout_ms = 5000;
+
+  auto client = std::make_shared<McpClient>(config);
+  std::string error;
+  assert(client->start(&error));
+  assert(error.empty());
+  assert(client->tools().size() == 3);
+
+  const McpTool* echo = find_tool(client->tools(), "echo");
+  assert(echo != nullptr);
+  assert(echo->description == "Echo text back.");
+  assert(echo->input_schema["type"].as_string() == "object");
+  assert(echo->input_schema["properties"]["text"]["type"].as_string() ==
+         "string");
+  assert(echo->input_schema["required"][0].as_string() == "text");
+
+  ToolRegistry registry;
+  LogFn log = [](const std::string&) {};
+  const std::size_t registered =
+      register_mcp_tools(registry, {client}, log);
+  assert(registered == 3);
+  const Tool* tool = registry.find("mcp_fixture_echo");
+  assert(tool != nullptr);
+  assert(tool->parameters["properties"]["text"]["type"].as_string() ==
+         "string");
+  assert(tool->description.find("[mcp:fixture]") == 0);
+
+  Json arguments = Json::object();
+  arguments["text"] = "hello";
+  Json result = tool->handler(arguments);
+  assert(result["ok"].as_bool(false));
+  assert(result["content"].as_string() == "echo: hello");
+
+  const Tool* failing = registry.find("mcp_fixture_fail");
+  assert(failing != nullptr);
+  const Json failure = failing->handler(Json::object());
+  assert(!failure["ok"].as_bool(true));
+  assert(failure["error"].as_string() == "fixture tool error");
+  assert(failure["server"].as_string() == "fixture");
+
+  client->stop();
+}
+
+void test_timeout_and_recovery(const std::string& fixture) {
+  McpServerConfig config;
+  config.name = "slow";
+  config.command = fixture;
+  config.startup_timeout_ms = 5000;
+  config.call_timeout_ms = 600;
+  McpClient client(config);
+  std::string error;
+  assert(client.start(&error));
+
+  const Json result = client.call_tool("slow", Json::object(), &error);
+  assert(result.is_null());
+  assert(error.find("did not answer tools/call") != std::string::npos);
+
+  // The fixture answers the slow request after two seconds. Wait for it so the
+  // next call is not stuck behind the sleeping server.
+  std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+  Json arguments = Json::object();
+  arguments["text"] = "after";
+  error.clear();
+  const Json echo = client.call_tool("echo", arguments, &error);
+  assert(error.empty());
+  assert(echo["content"][0]["text"].as_string() == "echo: after");
+}
+
+void test_dead_and_missing(const std::string& fixture) {
+  McpServerConfig dead;
+  dead.name = "dead";
+  dead.command = fixture;
+  dead.args = {"--die"};
+  dead.startup_timeout_ms = 1500;
+  McpClient dead_client(dead);
+  std::string error;
+  assert(!dead_client.start(&error));
+  assert(!error.empty());
+  assert(dead_client.tools().empty());
+
+  McpServerConfig missing;
+  missing.name = "missing";
+  missing.command = "/nonexistent/ps5h-mcp-fixture";
+  missing.startup_timeout_ms = 1500;
+  McpClient missing_client(missing);
+  error.clear();
+  assert(!missing_client.start(&error));
+  assert(error.find("cannot start") != std::string::npos);
+
+  McpServerConfig hang;
+  hang.name = "hang";
+  hang.command = fixture;
+  hang.args = {"--hang"};
+  hang.startup_timeout_ms = 600;
+  McpClient hang_client(hang);
+  error.clear();
+  assert(!hang_client.start(&error));
+  assert(error.find("did not answer initialize") != std::string::npos);
+}
+
+void test_killed_after_discovery(const std::string& fixture) {
+  McpServerConfig config;
+  config.name = "killed";
+  config.command = fixture;
+  config.args = {"--die-after-init"};
+  config.startup_timeout_ms = 3000;
+  config.call_timeout_ms = 3000;
+  McpClient client(config);
+  std::string error;
+  assert(client.start(&error));
+  assert(client.tools().size() == 3);
+
+  // The fixture exits after tools/list, so the next call must report the closed
+  // server instead of waiting for the full timeout or crashing.
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  Json arguments = Json::object();
+  arguments["text"] = "gone";
+  const Json result = client.call_tool("echo", arguments, &error);
+  assert(result.is_null());
+  assert(error.find("server closed the connection") != std::string::npos ||
+         error.find("cannot write") != std::string::npos);
+}
+
+void test_plan_mode_name() {
+  assert(is_mcp_tool_name("mcp_fixture_echo"));
+  assert(!is_mcp_tool_name("fs_read"));
+  assert(!is_mcp_tool_name("mcp_"));
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 2) {
+    std::fprintf(stderr, "usage: mcp_test <fixture-executable>\n");
+    return 2;
+  }
+  test_config();
+  test_discovery_and_calls(argv[1]);
+  test_timeout_and_recovery(argv[1]);
+  test_dead_and_missing(argv[1]);
+  test_killed_after_discovery(argv[1]);
+  test_plan_mode_name();
+  std::printf("mcp_test: ok\n");
+  return 0;
+}

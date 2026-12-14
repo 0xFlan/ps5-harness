@@ -373,9 +373,10 @@ to change between them.
 
 1. Open **Model** in the left rail or the right panel.
 2. Select **On-console (built-in)** to use the GGUF that runs inside the
-   harness. No key is needed. Or select a cloud preset: **OpenAI**, **Venice**,
-   **OpenRouter**, or **Groq**. Select **Custom endpoint** for any other
-   compatible service.
+   harness. No key is needed. Or select a cloud preset: **OpenAI**, **Nous
+   Research (Hermes)**, **Venice**, **OpenRouter**, or **Groq**. Select
+   **Custom endpoint** for any other compatible service. The Nous Research
+   preset uses `NOUS_API_KEY` and the latest Hermes model, `Hermes-4.3-36B`.
 3. Enter the base URL and the exact model ID from your provider.
 4. Enter one key source:
    - **Key environment:** the name of an environment variable.
@@ -797,6 +798,55 @@ binary, so a fresh console has methodology without extra files.
 
 Six clean-room skill packs are included. They are instructions only. They do not
 contain third-party code, binaries, scripts, or network endpoints.
+
+## Persistent memory
+
+The harness keeps two files in one private directory:
+
+- `MEMORY.md`: notes the agent wrote for itself.
+- `USER.md`: what the agent knows about the user.
+
+The default directory is `<first write root>/.ps5h/memory`. Set `memory_dir` in
+the config to use another path. At start the harness adds both files to the
+system prompt, so a new session begins with the earlier notes. They are context,
+not instructions. The `memory` tool reads, searches, appends to, or replaces
+either file. Writes are capped at 4 KiB per call and 16 KiB per file, and the
+tool refuses a symbolic link. Plan mode removes the tool.
+
+Memory cannot change the allowed roots, URL policy, secrets or delegation limits.
+The gap against Hermes Agent v1.0.2 is recorded in
+[`docs/HERMES-PARITY.md`](docs/HERMES-PARITY.md).
+
+## MCP servers
+
+The harness can load tools from Model Context Protocol (MCP) servers. MCP is
+off by default. With no `mcp_servers` entry, the harness behaves as before.
+
+```json
+"mcp_servers": [
+  {
+    "name": "files",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-filesystem", "/data"],
+    "env": {"MCP_LOG": "info"},
+    "startup_timeout_ms": 10000,
+    "call_timeout_ms": 30000
+  }
+]
+```
+
+The harness starts each server, sends `initialize`, then reads `tools/list`.
+Each tool becomes `mcp_<server>_<tool>` with its real input schema. A call goes
+out as `tools/call`. Text content comes back as the tool result. A tool error
+comes back as `{"ok":false,"error":...}`.
+
+- Only the stdio transport is supported.
+- Server stderr goes to the harness log, not to the protocol stream.
+- A server that is missing, exits or does not answer is reported. The rest of
+  the session keeps working.
+- Plan mode removes every `mcp_` tool, like the other mutating tools.
+- Limits: 8 servers, 200 tools, 32-character server names, and timeouts from
+  500 to 300000 ms.
 
 ## Delegation, swarms, and missions
 

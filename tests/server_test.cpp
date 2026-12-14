@@ -443,6 +443,16 @@ int main() {
   assert(model_get_json["presets"].size() >= 5);
   assert(model_get_json["presets"][0]["base_url"].is_string());
   assert(model_get_json["presets"][0]["local"].as_bool(false));
+  bool hermes_preset = false;
+  for (const Json& preset : model_get_json["presets"].items()) {
+    if (preset["id"].as_string() != "nous") continue;
+    hermes_preset = true;
+    assert(preset["model"].as_string() == "Hermes-4.3-36B");
+    assert(preset["base_url"].as_string() ==
+           "https://inference-api.nousresearch.com/v1");
+    assert(preset["api_key_env"].as_string() == "NOUS_API_KEY");
+  }
+  assert(hermes_preset);
   assert(model_get_json["current"]["local"].as_bool(false));
   assert(model_get_json["current"].dump().find("\"api_key\":") ==
          std::string::npos);

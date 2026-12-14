@@ -169,6 +169,21 @@ build/skills_test.o: tests/skills_test.cpp | build
 build/skills_test$(EXE): $(LIB_OBJ) build/skills_test.o
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
 
+build/memory_test.o: tests/memory_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/memory_test$(EXE): $(LIB_OBJ) build/memory_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
+
+build/mcp_fixture$(EXE): tests/mcp_fixture.cpp build/json.o | build
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+build/mcp_test.o: tests/mcp_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/mcp_test$(EXE): $(LIB_OBJ) build/mcp_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
+
 build/recon_test.o: tests/recon_test.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -271,7 +286,7 @@ local-kit:
 	$(MAKE) -C platform/ps5 package
 	python3 tools/make_release.py --model "$(LOCAL_MODEL)"
 
-test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/compute_agent_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
+test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/memory_test$(EXE) build/mcp_fixture$(EXE) build/mcp_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/compute_agent_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
 	./build/policy_surface_test$(EXE)
 	./build/core_test$(EXE)
 	./build/resources_test$(EXE)
@@ -279,6 +294,8 @@ test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE
 	./build/hardening_test$(EXE)
 	./build/agents_test$(EXE)
 	./build/skills_test$(EXE)
+	./build/memory_test$(EXE)
+	./build/mcp_test$(EXE) ./build/mcp_fixture$(EXE)
 	./build/recon_test$(EXE)
 	./build/mission_test$(EXE)
 	./build/session_test$(EXE)

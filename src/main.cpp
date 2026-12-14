@@ -26,6 +26,8 @@
 #include "ps5h/federation.h"
 #include "ps5h/home_tile.h"
 #include "ps5h/json.h"
+#include "ps5h/mcp.h"
+#include "ps5h/memory.h"
 #include "ps5h/mission.h"
 #include "ps5h/paths.h"
 #include "ps5h/plugins.h"
@@ -131,7 +133,7 @@ bool is_mutating_tool(const std::string& name) {
          name == "fs_move" || name == "fs_delete" || name == "http_get" ||
          name == "download" || name == "screen_press" ||
          name == "screen_type" || name == "screen_flow" ||
-         name == "peer_ask";
+         name == "peer_ask" || name == "memory";
 }
 
 std::string default_system_prompt() {
@@ -206,6 +208,7 @@ struct BuiltinContext {
   UrlPolicy policy;
   LogFn log;
   std::string skills_dir;
+  std::string memory_dir;
   std::size_t max_file_read = 40000;
   std::size_t max_http_body = 4u * 1024u * 1024u;
   std::size_t max_tool_output = 20000;
@@ -595,6 +598,10 @@ void register_builtin_tools(ToolRegistry& registry, const BuiltinContext& contex
   if (!context.skills_dir.empty()) {
     registry.add(make_skill_tool(context.skills_dir, context.max_tool_output));
   }
+
+  if (!context.memory_dir.empty()) {
+    registry.add(make_memory_tool(context.memory_dir));
+  }
 }
 
 void print_tools(const ToolRegistry& registry) {
@@ -716,6 +723,7 @@ int main(int argc, char** argv) {
   std::string serve_token;
   std::string node_name;
   std::vector<PeerLink> peer_links;
+  std::vector<McpServerConfig> mcp_configs;
   std::vector<std::pair<std::string, std::string>> peer_flag_links;
   std::vector<std::pair<std::string, std::string>> peer_flag_tokens;
   bool peer_turns = true;
@@ -740,6 +748,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> secret_env;
   UrlPolicy policy;
   std::string system_prompt = default_system_prompt();
+  std::string memory_dir;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -1053,6 +1062,14 @@ int main(int argc, char** argv) {
         link.token = entry["token"].as_string();
         peer_links.push_back(std::move(link));
       }
+      if (root.contains("mcp_servers")) {
+        std::string mcp_error;
+        if (!mcp_configs_from_json(root["mcp_servers"], &mcp_configs,
+                                   &mcp_error)) {
+          std::fprintf(stderr, "invalid mcp_servers: %s\n", mcp_error.c_str());
+          return 1;
+        }
+      }
       if (root["peer_turns"].is_bool() && !peer_turns_from_flag) {
         peer_turns = root["peer_turns"].as_bool();
       }
@@ -1065,6 +1082,9 @@ int main(int argc, char** argv) {
       if (root["system_prompt"].is_string()) {
         system_prompt = root["system_prompt"].as_string();
         system_prompt_from_config = true;
+      }
+      if (root["memory_dir"].is_string()) {
+        memory_dir = root["memory_dir"].as_string();
       }
       if (root["max_steps"].is_number()) {
         max_steps = bounded_json_int(root["max_steps"].as_number(), max_steps,
@@ -1476,6 +1496,20 @@ int main(int argc, char** argv) {
     log("compute: using " + compute_peer + " / " + config.model);
   }
 
+  // Persistent memory lives under the first write root unless memory_dir sets
+  // another directory. It is loaded once for this process and appended to the
+  // prompt, then kept current by the "memory" tool for later sessions.
+  const std::string memory_root = memory_directory(memory_dir, write_guard.roots());
+  std::string memory_text;
+  std::string user_text;
+  std::string memory_error;
+  if (!memory_root.empty() &&
+      !load_memory(memory_root, &memory_text, &user_text, &memory_error)) {
+    runtime_log("memory: " + memory_error);
+  }
+  const std::string memory_block = memory_prompt(memory_text, user_text);
+  if (!memory_block.empty()) system_prompt += memory_block;
+
   ToolRegistry registry;
   // The registry lives on this stack for the whole run; the shared owner exists
   // so delegate handlers can hold a weak, checked reference to it.
@@ -1493,6 +1527,7 @@ int main(int argc, char** argv) {
   context.max_tool_output = budget.tool_output_bytes;
   context.file_size_limit = budget.file_size_limit;
   context.skills_dir = skills_dir;
+  context.memory_dir = memory_root;
   register_builtin_tools(registry, context);
 
   ReconContext recon;
@@ -1513,6 +1548,25 @@ int main(int argc, char** argv) {
   power.log = runtime_log;
   register_power_tools(registry, power);
   register_peer_tools(registry, mesh);
+
+  // MCP servers are opt-in. A server that fails to start is reported and
+  // skipped; the rest of the session keeps working.
+  std::vector<std::shared_ptr<McpClient>> mcp_clients;
+  for (const McpServerConfig& entry : mcp_configs) {
+    auto client = std::make_shared<McpClient>(entry);
+    std::string mcp_error;
+    if (!client->start(&mcp_error)) {
+      runtime_log("mcp '" + entry.name + "': " + mcp_error);
+      continue;
+    }
+    mcp_clients.push_back(std::move(client));
+  }
+  const std::size_t mcp_tools =
+      register_mcp_tools(registry, mcp_clients, runtime_log);
+  if (!mcp_configs.empty()) {
+    runtime_log("mcp: " + std::to_string(mcp_clients.size()) +
+                " server(s), " + std::to_string(mcp_tools) + " tool(s)");
+  }
 
   // The console driver is created before the listener so one surface is shared
   // by the tools, the server and a --ui-flow run. Without --serve it still
@@ -1543,7 +1597,7 @@ int main(int argc, char** argv) {
   if (plan_mode) {
     ToolRegistry read_only;
     for (const Tool& tool : registry.tools()) {
-      if (is_mutating_tool(tool.name)) {
+      if (is_mutating_tool(tool.name) || is_mcp_tool_name(tool.name)) {
         continue;
       }
       read_only.add(tool);

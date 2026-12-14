@@ -428,6 +428,11 @@ Json model_presets_json() {
   out.push_back(preset("openai", "OpenAI", "https://api.openai.com/v1",
                        "OPENAI_API_KEY", "gpt-4o-mini",
                        {"gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"}, false));
+  out.push_back(preset("nous", "Nous Research (Hermes)",
+                       "https://inference-api.nousresearch.com/v1",
+                       "NOUS_API_KEY", "Hermes-4.3-36B",
+                       {"Hermes-4.3-36B", "Hermes-4-70B", "Hermes-4-405B"},
+                       false));
   out.push_back(preset("venice", "Venice", "https://api.venice.ai/api/v1",
                        "VENICE_API_KEY", "zai-org-glm-5-1",
                        {"zai-org-glm-5-1", "venice-uncensored-1-2",
