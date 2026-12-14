@@ -1,5 +1,6 @@
 #include "ps5h/desktop_client.h"
 #include "ps5h/desktop_sessions.h"
+#include "ps5h/paths.h"
 
 #include <cassert>
 #include <chrono>
@@ -23,9 +24,8 @@ void write_text(const std::filesystem::path& path, const std::string& text) {
 }
 
 std::string canonical_text(const std::filesystem::path& path) {
-  std::error_code ignored;
-  const std::filesystem::path full = std::filesystem::weakly_canonical(path, ignored);
-  return ignored ? path.string() : full.string();
+  const std::string text = canonical_path(path.string());
+  return text.empty() ? path.string() : text;
 }
 
 Json record_with(const std::string& id, const std::filesystem::path& cwd,
