@@ -240,7 +240,7 @@ model base URL to the peer's fixed `/api/compute/v1` path and uses the peer
 link's token. `--compute-peer <name>` does the same at startup.
 
 This is raw model compute, not a peer turn. The caller's agent keeps its own
-files, tools, roots and approvals; only the completion request crosses the LAN.
+files, tools, roots and session content; only the completion request crosses the LAN.
 The receiving node forwards the request to its loopback llama.cpp server, one
 request at a time, with a bounded body and timeout. Cloud provider keys are
 never offered, and `/api/compute` reports `enabled:false` when the node has no

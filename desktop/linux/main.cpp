@@ -194,7 +194,7 @@ void apply_state(App* app, const Json& state, const Json& peers,
                                           : "Peer route: " + route);
     compute_lines.push_back(
         "Peer compute uses only the other node's model. Files, tools and "
-        "approval stay on each machine.");
+        "session content stay on each machine.");
   } else {
     compute_lines.push_back("Compute status unavailable.");
   }
@@ -468,11 +468,60 @@ void select_panel(App* app, int page) {
   gtk_notebook_set_current_page(GTK_NOTEBOOK(app->notebook), page);
 }
 
+std::string executable_dir() {
+  char* resolved = g_file_read_link("/proc/self/exe", nullptr);
+  if (resolved == nullptr) return std::string();
+  std::string path(resolved);
+  g_free(resolved);
+  const std::size_t slash = path.find_last_of('/');
+  return slash == std::string::npos ? std::string() : path.substr(0, slash);
+}
+
+void add_accelerators(App* app) {
+  GtkAccelGroup* accel = gtk_accel_group_new();
+  gtk_accel_group_connect(
+      accel, GDK_KEY_Return, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE,
+      g_cclosure_new(G_CALLBACK(+[](GtkAccelGroup*, GObject*, guint,
+                                    GdkModifierType, gpointer data) {
+                        send_message(static_cast<App*>(data));
+                      }), app, nullptr));
+  gtk_accel_group_connect(
+      accel, GDK_KEY_n, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE,
+      g_cclosure_new(G_CALLBACK(+[](GtkAccelGroup*, GObject*, guint,
+                                    GdkModifierType, gpointer data) {
+                        run_reset(static_cast<App*>(data));
+                      }), app, nullptr));
+  gtk_accel_group_connect(
+      accel, GDK_KEY_r, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE,
+      g_cclosure_new(G_CALLBACK(+[](GtkAccelGroup*, GObject*, guint,
+                                    GdkModifierType, gpointer data) {
+                        start_poll(static_cast<App*>(data));
+                      }), app, nullptr));
+  gtk_accel_group_connect(
+      accel, GDK_KEY_q, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE,
+      g_cclosure_new(G_CALLBACK(+[](GtkAccelGroup*, GObject*, guint,
+                                    GdkModifierType, gpointer data) {
+                        gtk_widget_destroy(static_cast<App*>(data)->window);
+                      }), app, nullptr));
+  gtk_window_add_accel_group(GTK_WINDOW(app->window), accel);
+  g_object_unref(accel);
+}
+
 void build_ui(App* app) {
   app->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(app->window), "PS5 Harness");
   gtk_window_set_default_size(GTK_WINDOW(app->window), 1180, 760);
   gtk_window_set_position(GTK_WINDOW(app->window), GTK_WIN_POS_CENTER);
+  gtk_window_set_wmclass(GTK_WINDOW(app->window), "ps5h-desktop",
+                         "ps5h-desktop");
+  const std::string app_dir = executable_dir();
+  if (!app_dir.empty()) {
+    const std::string icon = app_dir + "/ps5h-desktop.svg";
+    if (g_file_test(icon.c_str(), G_FILE_TEST_EXISTS)) {
+      gtk_window_set_icon_from_file(GTK_WINDOW(app->window), icon.c_str(),
+                                    nullptr);
+    }
+  }
   g_signal_connect(app->window, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer data) {
     App* app = static_cast<App*>(data);
     app->client->shutdown();
@@ -674,6 +723,7 @@ void build_ui(App* app) {
   g_object_unref(css);
 
   gtk_widget_show_all(app->window);
+  add_accelerators(app);
   gtk_widget_set_sensitive(app->send, FALSE);
   gtk_widget_set_sensitive(app->entry, FALSE);
 }

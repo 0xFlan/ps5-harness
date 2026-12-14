@@ -340,6 +340,77 @@ void test_elements_and_driving_flag() {
   assert(ui->panel() == "model");
 }
 
+void test_tools_beyond_first_page() {
+  auto ui = std::make_shared<ConsoleUi>();
+  ui->set_build("0.1.0-test");
+  ui->set_view([] {
+    ConsoleScreen view;
+    view.build = "0.1.0-test";
+    view.model = "gpt-test";
+    for (int i = 0; i < 24; ++i) {
+      view.tools.push_back({"tool_" + std::to_string(i), "filler tool"});
+    }
+    view.tools.push_back(
+        {"mcp_beyond_sixteen", "an MCP tool past the first page"});
+    view.tools.push_back(
+        {"screen_extra", "a console tool past the first page"});
+    return view;
+  });
+  ui->set_activate([](const std::string&, const Json&) { return Json::object(); });
+
+  ToolRegistry registry;
+  register_console_tools(registry, ui);
+
+  // screen_find sees the whole registry, not only the open page.
+  Json query = Json::object();
+  query["text"] = "beyond_sixteen";
+  const Json matches = registry.find("screen_find")->handler(query);
+  assert(matches["ok"].as_bool(false));
+  assert(matches["matches"].size() == 1);
+  assert(matches["matches"][0]["id"].as_string() ==
+         "tool:mcp_beyond_sixteen");
+
+  // Focus by id switches panel, scrolls the page, and cross activates it.
+  Json focus_args = Json::object();
+  focus_args["id"] = "tool:mcp_beyond_sixteen";
+  const Json focused = registry.find("screen_focus")->handler(focus_args);
+  assert(focused["ok"].as_bool(false));
+  assert(ui->panel() == "tools");
+  assert(ui->focus() == "tool:mcp_beyond_sixteen");
+  assert(ui->frame(88, 26).find("mcp_beyond_sixteen") != std::string::npos);
+
+  Json press_args = Json::object();
+  press_args["button"] = "cross";
+  const Json pressed = registry.find("screen_press")->handler(press_args);
+  assert(pressed["ok"].as_bool(false));
+  assert(pressed["status"].as_string().find("mcp_beyond_sixteen") !=
+         std::string::npos);
+
+  // D-pad walking crosses the page boundary and scrolls with the focus.
+  ui->focus_element("tool:tool_15");
+  const Json down = ui->press("down");
+  assert(down["focus"].as_string() == "tool:tool_16");
+  assert(ui->frame(88, 26).find("tool_16") != std::string::npos);
+
+  // The flow runner reaches the same tool after switching panels.
+  Json flow = Json::array();
+  auto add_step = [&flow](const char* key, const Json& value) {
+    Json step = Json::object();
+    step[key] = value;
+    flow.push_back(step);
+  };
+  add_step("press", Json("l1"));
+  add_step("expect_panel", Json("activity"));
+  add_step("press", Json("r1"));
+  add_step("expect_panel", Json("tools"));
+  add_step("focus", Json("tool:mcp_beyond_sixteen"));
+  add_step("expect_focus", Json("tool:mcp_beyond_sixteen"));
+  add_step("press", Json("cross"));
+  add_step("expect_status", Json("mcp_beyond_sixteen"));
+  const Json ran = ui->run_flow(flow);
+  assert(ran["ok"].as_bool(false));
+}
+
 void test_tools_register() {
   std::vector<Call> calls;
   auto ui = make_ui(&calls);
@@ -377,6 +448,7 @@ int main() {
   test_composer_and_missing_listener();
   test_flow_runs_and_stops_on_mismatch();
   test_elements_and_driving_flag();
+  test_tools_beyond_first_page();
   test_tools_register();
   std::printf("console_ui_test: ok\n");
   return 0;

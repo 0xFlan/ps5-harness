@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -51,6 +52,9 @@ struct ConsoleUiState {
   std::string max_tokens = "0";
   bool local_model = false;
   bool driving = false;
+  // First tool shown in the tools panel. Up/down and screen_focus move it so
+  // the whole registry is reachable, not just the first page.
+  std::size_t tools_offset = 0;
 };
 
 using ConsoleViewFn = std::function<ConsoleScreen()>;
@@ -101,7 +105,8 @@ class ConsoleUi {
  private:
   ConsoleScreen view_snapshot() const;
   std::vector<ConsoleElement> layout(const ConsoleScreen& view,
-                                    const ConsoleUiState& state) const;
+                                    const ConsoleUiState& state,
+                                    bool all_tools = false) const;
   void ensure_focus(const std::vector<ConsoleElement>& elements);
   Json ok_state(const std::string& detail) const;
   Json failure(const std::string& message) const;

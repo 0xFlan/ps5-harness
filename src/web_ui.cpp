@@ -820,7 +820,7 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
       <div class="compute-section-head"><span class="peer-title">Peer compute</span><button class="compute-refresh" id="compute-refresh" type="button">Refresh</button></div>
       <div id="compute-peers"><div class="event">Checking peers…</div></div>
       <div class="compute-active" id="compute-active">This session uses its configured model.</div>
-      <p class="compute-note">A peer shares only the model on the serving machine. Your files, tools, session and approvals stay on this machine. The serving node must be started with --share-compute; peer tokens never reach this page.</p>
+      <p class="compute-note">A peer shares only the model on the serving machine. Your files, tools and session stay on this machine. The serving node must be started with --share-compute; peer tokens never reach this page.</p>
     </div>
     <div class="panel" id="panel-model">
       <h3>Model &amp; provider</h3>
@@ -1506,7 +1506,7 @@ function renderComputeActive(provider) {
     el.innerHTML = 'This session uses its configured model. Files and tools stay on this machine.';
     return;
   }
-  el.innerHTML = 'Using model compute from <b>' + esc(peer) + '</b>. This machine still runs the files, tools and approvals.' +
+  el.innerHTML = 'Using model compute from <b>' + esc(peer) + '</b>. This machine still runs the files, tools and session.' +
     '<br><button class="compute-stop" id="compute-stop" type="button">Stop peer compute</button>';
   const stop = $('compute-stop');
   if (stop) stop.onclick = stopCompute;

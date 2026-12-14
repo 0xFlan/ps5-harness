@@ -20,6 +20,7 @@ constexpr std::size_t kMaxFlowSteps = 64;
 constexpr std::size_t kMaxFlowBytes = 16u * 1024u;
 constexpr std::size_t kMaxTypeChars = 1024;
 constexpr std::size_t kMaxValueChars = 200;
+constexpr std::size_t kToolsPerPage = 16;
 
 // Everything the model reads is plain ASCII: frames travel through JSON, logs
 // and terminals, and a console terminal is not guaranteed any more than that.
@@ -116,6 +117,16 @@ int clamp_int(double value, int low, int high) {
   return std::max(low, std::min(high, rounded));
 }
 
+void scroll_tools_to_focus(const ConsoleScreen& view, ConsoleUiState& state) {
+  if (state.focus.rfind("tool:", 0) != 0) return;
+  const std::string name = state.focus.substr(5);
+  for (std::size_t i = 0; i < view.tools.size(); ++i) {
+    if (view.tools[i].first != name) continue;
+    state.tools_offset = (i / kToolsPerPage) * kToolsPerPage;
+    return;
+  }
+}
+
 bool number_from(const std::string& text, double* out) {
   if (text.empty()) return false;
   char* end = nullptr;
@@ -178,6 +189,7 @@ void ConsoleUi::set_panel(const std::string& panel, bool driving) {
   if (name == st_.panel) return;  // an echo must not cancel a running flow
   st_.panel = name;
   st_.focus = "rail:" + name;
+  st_.tools_offset = 0;
   st_.driving = driving;
   if (driving) {
     driving_until_ = std::chrono::steady_clock::now() +
@@ -207,7 +219,8 @@ ConsoleScreen ConsoleUi::view_snapshot() const {
 }
 
 std::vector<ConsoleElement> ConsoleUi::layout(const ConsoleScreen& view,
-                                              const ConsoleUiState& state) const {
+                                              const ConsoleUiState& state,
+                                              bool all_tools) const {
   std::vector<ConsoleElement> out;
   auto add = [&out](std::string id, std::string role, std::string label,
                     std::string value = std::string()) {
@@ -237,12 +250,20 @@ std::vector<ConsoleElement> ConsoleUi::layout(const ConsoleScreen& view,
     add("activity:log", "region", "Activity",
         std::to_string(view.activity.size()) + " events");
   } else if (state.panel == "tools") {
-    add("tools:list", "region", "Tool catalogue",
-        std::to_string(view.tools.size()) + " tools");
-    std::size_t shown = 0;
-    for (const auto& tool : view.tools) {
-      if (shown++ >= 16) break;
-      add("tool:" + tool.first, "listitem", tool.first, tool.second);
+    const std::size_t total = view.tools.size();
+    const std::size_t page = std::min(kToolsPerPage, total);
+    const std::size_t first =
+        all_tools ? 0 : std::min(state.tools_offset, total - page);
+    const std::size_t last = all_tools ? total : std::min(total, first + page);
+    std::string summary = std::to_string(total) + " tools";
+    if (!all_tools && (first > 0 || last < total)) {
+      summary += "  " + std::to_string(first + 1) + "-" +
+                 std::to_string(last);
+    }
+    add("tools:list", "region", "Tool catalogue", summary);
+    for (std::size_t i = first; i < last; ++i) {
+      add("tool:" + view.tools[i].first, "listitem", view.tools[i].first,
+          view.tools[i].second);
     }
   } else if (state.panel == "model") {
     add("model:local", "button", "On-console model",
@@ -323,7 +344,7 @@ Json ConsoleUi::all_elements() const {
   for (const std::string panel : {"chat", "activity", "tools", "model", "home"}) {
     ConsoleUiState probe = st_;
     probe.panel = panel;
-    for (const ConsoleElement& element : layout(view, probe)) {
+    for (const ConsoleElement& element : layout(view, probe, panel == "tools")) {
       const bool chrome = element.role == "tab" || element.id == "header:model";
       if (chrome && panel != st_.panel) continue;
       Json item = Json::object();
@@ -472,7 +493,8 @@ Json ConsoleUi::press(const std::string& button) {
                    "'; use cross, circle, square, triangle, up, down, left, "
                    "right, l1, r1 or options");
   }
-  const std::vector<ConsoleElement> elements = layout(view, st_);
+  const std::vector<ConsoleElement> elements =
+      layout(view, st_, st_.panel == "tools");
   ensure_focus(elements);
   st_.driving = true;
   driving_until_ = std::chrono::steady_clock::now() +
@@ -519,6 +541,7 @@ Json ConsoleUi::press(const std::string& button) {
     index = (index + (forward ? 1 : -1) + 5) % 5;
     st_.panel = order[index];
     st_.focus = "rail:" + st_.panel;
+    st_.tools_offset = 0;
     st_.status = "panel " + st_.panel;
     return ok_state(st_.status);
   }
@@ -540,6 +563,7 @@ Json ConsoleUi::press(const std::string& button) {
   const std::size_t count = ring.size();
   index = (index + ((b == "down") ? 1 : count - 1)) % count;
   st_.focus = ring[index];
+  scroll_tools_to_focus(view, st_);
   st_.status = "focus " + st_.focus;
   return ok_state(st_.status);
 }
@@ -547,7 +571,8 @@ Json ConsoleUi::press(const std::string& button) {
 Json ConsoleUi::activate_focused() {
   const ConsoleScreen view = view_snapshot();
   std::lock_guard<std::mutex> lock(mutex_);
-  const std::vector<ConsoleElement> elements = layout(view, st_);
+  const std::vector<ConsoleElement> elements =
+      layout(view, st_, st_.panel == "tools");
   ensure_focus(elements);
   st_.driving = true;
   driving_until_ = std::chrono::steady_clock::now() +
@@ -559,6 +584,7 @@ Json ConsoleUi::activate_locked(const std::string& id, const Json& payload) {
   if (id.rfind("rail:", 0) == 0) {
     st_.panel = id.substr(5);
     st_.focus = id;
+    st_.tools_offset = 0;
     st_.status = "panel " + st_.panel;
     return ok_state(st_.status);
   }
@@ -669,7 +695,7 @@ Json ConsoleUi::focus_element(const std::string& id) {
   for (const std::string panel : {"chat", "activity", "tools", "model", "home"}) {
     ConsoleUiState probe = st_;
     probe.panel = panel;
-    for (const ConsoleElement& element : layout(view, probe)) {
+    for (const ConsoleElement& element : layout(view, probe, panel == "tools")) {
       if (element.id == wanted) {
         found = true;
         panel_of = panel;
@@ -685,6 +711,7 @@ Json ConsoleUi::focus_element(const std::string& id) {
   // person would tab over before pressing.
   st_.panel = panel_of;
   st_.focus = wanted;
+  scroll_tools_to_focus(view, st_);
   st_.driving = true;
   driving_until_ = std::chrono::steady_clock::now() +
                    std::chrono::seconds(kDrivingSeconds);

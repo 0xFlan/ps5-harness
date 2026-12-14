@@ -29,6 +29,18 @@ jobs:
       - name: Desktop bundle
         run: make desktop-bundle
 
+      - name: Linux launcher identity
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          bundle="build/desktop/ps5-harness"
+          test -x "$bundle/launch.sh"
+          test -f "$bundle/ps5h-desktop.svg"
+          grep -q '^Icon=' "$bundle/ps5-harness.desktop"
+          grep -q '^StartupWMClass=ps5h-desktop$' "$bundle/ps5-harness.desktop"
+          grep -q '^Exec=' "$bundle/ps5-harness.desktop"
+          echo "Linux launcher carries its icon and window class"
+
       - name: Native desktop smoke
         run: ./build/ps5h-desktop --smoke
 
@@ -104,6 +116,18 @@ jobs:
           done
           test "$missing" -eq 0
           echo "bundle DLL closure is complete: $(ls "$bundle"/*.dll | wc -l) DLLs"
+
+      - name: Windows UTF-8 text round trip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = Join-Path $env:GITHUB_WORKSPACE 'build\desktop\PS5 Harness'
+          $exe = Join-Path $bundle 'PS5 Harness.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "missing staged app: $exe" }
+          $env:PATH = (@("$env:SystemRoot\System32", $env:SystemRoot) -join ';')
+          $process = Start-Process -FilePath $exe -ArgumentList '--text-roundtrip' -WorkingDirectory $bundle -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Windows text round trip failed: exit $($process.ExitCode)" }
+          Write-Host 'Windows UTF-8 text round trip passed'
 
       - name: Staged desktop smoke with clean PATH
         shell: pwsh

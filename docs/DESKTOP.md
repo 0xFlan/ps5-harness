@@ -117,7 +117,7 @@ The peer needs a normal mesh link: its URL and serve token, in `peers` or with
 `--compute-peer <name>` also works when starting the backend.
 
 Only the on-device model is shared. Cloud provider keys are never shared. A
-peer gets the model endpoint, not files, tools, session content or approvals.
+peer gets the model endpoint, not files, tools or session content.
 The serving node accepts one compute request at a time. Tokens grant full access
 to the node that issued them; use this only on a trusted LAN.
 

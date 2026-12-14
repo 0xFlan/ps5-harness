@@ -579,7 +579,7 @@ std::string Trim(const std::string& text) {
   if ([self.panel isEqualToString:@"workspace"]) {
     const Json& state = _state;
     title = @"Workspace";
-    [body appendFormat:@"Workspace\n\nYour workspace is online.\nThe harness runs on this Mac. Files, tools and approvals stay local.\n\nMessages: %@\nContext: %@ / %@\nSteps: %@\n",
+    [body appendFormat:@"Workspace\n\nYour workspace is online.\nThe harness runs on this Mac. Files, tools and session stay local.\n\nMessages: %@\nContext: %@ / %@\nSteps: %@\n",
                       @(state["context"]["messages"].as_number(0)),
                       @(state["context"]["chars"].as_number(0)),
                       @(state["context"]["limit"].as_number(0)),

@@ -574,7 +574,7 @@ own turns from **Compute** in the workspace, or start with
 ```
 
 Only the loopback llama.cpp model is shared. A cloud provider key is never
-proxied, and the caller's files, tools and approvals stay on the caller. The
+proxied, and the caller's files, tools and session content stay on the caller. The
 serving node accepts one raw completion at a time and refuses a second request
 while busy. The compute endpoints are token-gated like the rest of the API; a
 serve token still grants full access to the node that issued it, so use this

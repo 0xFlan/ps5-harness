@@ -98,7 +98,7 @@ host: build/harness$(EXE)
 ifeq ($(WINDOWS),1)
 DESKTOP_GUI_SRC := desktop/windows/main.cpp
 DESKTOP_GUI_FLAGS :=
-DESKTOP_GUI_LIBS := -mwindows -lcomctl32 -lgdi32 -luser32 -lole32
+DESKTOP_GUI_LIBS := -mwindows -lcomctl32 -lgdi32 -luser32 -lole32 -lshell32
 else ifeq ($(UNAME_S),Linux)
 DESKTOP_GUI_SRC := desktop/linux/main.cpp
 DESKTOP_GUI_FLAGS := $(shell pkg-config --cflags gtk+-3.0)

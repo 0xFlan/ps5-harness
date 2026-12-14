@@ -332,6 +332,10 @@ def stage_linux(backend: Path, gui: Path, output: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     copy_binary(gui, folder / "ps5-harness-desktop")
     copy_binary(backend, folder / "ps5-harness")
+    icon_source = REPO_ROOT / "desktop" / "linux" / "ps5h-desktop.svg"
+    if not icon_source.is_file():
+        raise SystemExit(f"Linux icon not found: {icon_source}")
+    shutil.copy2(icon_source, folder / "ps5h-desktop.svg")
     write_text(
         folder / "launch.sh",
         "#!/bin/sh\n"
@@ -350,7 +354,10 @@ def stage_linux(backend: Path, gui: Path, output: Path) -> Path:
         "Comment=Native agent workspace and LAN compute mesh\n"
         "Terminal=false\n"
         "Categories=Development;Utility;\n"
+        "Keywords=agent;ai;harness;compute;\n"
         "StartupNotify=true\n"
+        "StartupWMClass=ps5h-desktop\n"
+        f"Icon={folder / 'ps5h-desktop.svg'}\n"
         "Exec=sh -c 'd=$(dirname \"$0\"); d=${d#file://}; exec \"$d/launch.sh\"' %k\n",
         executable=True,
     )
@@ -362,6 +369,7 @@ def stage_linux(backend: Path, gui: Path, output: Path) -> Path:
         "Run ./launch.sh, or open ps5-harness.desktop from your file manager.\n"
         "The window is GTK3; it does not use a browser, WebView or Electron.\n"
         "The harness backend runs in the background and stops with the window.\n"
+        "Keys: Ctrl+Enter send, Ctrl+N new session, Ctrl+R refresh, Ctrl+Q quit.\n"
         "\n"
         "The system needs GTK3, libcurl and OpenSSL runtime packages.\n"
         "No PlayStation 5 is required.\n",

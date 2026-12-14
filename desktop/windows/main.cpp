@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
 
 #include <atomic>
 #include <cstdio>
@@ -83,11 +84,94 @@ std::string text_of(const Json& value, const std::string& fallback = std::string
 }
 
 std::string one_line(std::string value, std::size_t limit) {
-  for (char& c : value) {
-    if (c == '\r' || c == '\n') c = ' ';
+  std::string out;
+  out.reserve(value.size() < limit ? value.size() : limit);
+  for (char c : value) {
+    if (out.size() >= limit) break;
+    out.push_back(c == '\r' || c == '\n' ? ' ' : c);
   }
-  if (value.size() > limit) value.resize(limit);
-  return value;
+  // A byte limit must not split a multi-byte UTF-8 character; wide_text would
+  // otherwise drop the whole string. Trim an incomplete trailing sequence.
+  if (!out.empty()) {
+    std::size_t start = out.size();
+    while (start > 0 &&
+           (static_cast<unsigned char>(out[start - 1]) & 0xC0) == 0x80) {
+      --start;
+    }
+    if (start > 0) {
+      const std::size_t lead = start - 1;
+      const unsigned char byte = static_cast<unsigned char>(out[lead]);
+      std::size_t need = 0;
+      if ((byte & 0xE0) == 0xC0) need = 2;
+      else if ((byte & 0xF0) == 0xE0) need = 3;
+      else if ((byte & 0xF8) == 0xF0) need = 4;
+      else if ((byte & 0x80) == 0) need = 1;
+      if (need > 0 && out.size() - lead < need) out.resize(lead);
+    }
+  }
+  return out;
+}
+
+std::wstring wide_text(const std::string& value) {
+  if (value.empty()) return std::wstring();
+  int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+                                 static_cast<int>(value.size()), nullptr, 0);
+  int flags = MB_ERR_INVALID_CHARS;
+  if (size <= 0) {
+    // Never drop a whole panel because one byte from a plugin or peer is bad.
+    flags = 0;
+    size = MultiByteToWideChar(CP_UTF8, flags, value.data(),
+                               static_cast<int>(value.size()), nullptr, 0);
+  }
+  if (size <= 0) return std::wstring();
+  std::wstring out(static_cast<std::size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, flags, value.data(),
+                      static_cast<int>(value.size()), out.data(), size);
+  return out;
+}
+
+std::string utf8_text(const std::wstring& value) {
+  if (value.empty()) return std::string();
+  const int size = WideCharToMultiByte(CP_UTF8, 0, value.data(),
+                                       static_cast<int>(value.size()),
+                                       nullptr, 0, nullptr, nullptr);
+  if (size <= 0) return std::string();
+  std::string out(static_cast<std::size_t>(size), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+                      out.data(), size, nullptr, nullptr);
+  return out;
+}
+
+void set_window_text(HWND hwnd, const std::string& value) {
+  if (hwnd != nullptr) SetWindowTextW(hwnd, wide_text(value).c_str());
+}
+
+std::string window_text(HWND hwnd) {
+  if (hwnd == nullptr) return std::string();
+  const int length = GetWindowTextLengthW(hwnd);
+  if (length <= 0) return std::string();
+  std::wstring buffer(static_cast<std::size_t>(length) + 1, L'\0');
+  const int copied = GetWindowTextW(hwnd, buffer.data(), length + 1);
+  if (copied <= 0) return std::string();
+  buffer.resize(static_cast<std::size_t>(copied));
+  return utf8_text(buffer);
+}
+
+// The harness stores UTF-8. Win32 text APIs take UTF-16, so every boundary
+// goes through wide_text/utf8_text instead of the ANSI A-suffixed calls.
+void enable_dpi_awareness() {
+  // PER_MONITOR_AWARE_V2 is -4. Loading it by name keeps Windows 7/8 working.
+  using SetDpiContext = BOOL(WINAPI*)(HANDLE);
+  HMODULE user32 = GetModuleHandleW(L"user32.dll");
+  if (user32 != nullptr) {
+    auto set_context = reinterpret_cast<SetDpiContext>(
+        reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")));
+    if (set_context != nullptr &&
+        set_context(reinterpret_cast<HANDLE>(-4))) {
+      return;
+    }
+  }
+  SetProcessDPIAware();
 }
 
 std::string transcript_from(const Json& history) {
@@ -174,7 +258,7 @@ std::string render_compute(const Json& compute, const Json& peers) {
   } else {
     out += "Select a peer below, then choose Use selected.\n";
   }
-  out += "\nOnly the model is shared. Files, tools and approvals stay local.";
+  out += "\nOnly the model is shared. Files, tools and session stay local.";
   return out;
 }
 
@@ -194,6 +278,55 @@ std::string render_model(const Json& model, const Json& state) {
   return out;
 }
 
+bool text_roundtrip() {
+  const std::string sample =
+      "caf\xC3\xA9 \xE2\x80\x94 \xE4\xBD\xA0\xE5\xA5\xBD \xF0\x9F\x9A\x80";
+  const std::wstring converted = wide_text(sample);
+  if (converted.empty() || utf8_text(converted) != sample) return false;
+
+  WNDCLASSEXW window_class{};
+  window_class.cbSize = sizeof window_class;
+  window_class.lpfnWndProc = DefWindowProcW;
+  window_class.hInstance = GetModuleHandleW(nullptr);
+  window_class.lpszClassName = L"PS5HarnessTextTest";
+  if (RegisterClassExW(&window_class) == 0) return false;
+  HWND parent = CreateWindowExW(0, window_class.lpszClassName, L"text test",
+                                WS_OVERLAPPED, 0, 0, 100, 100, nullptr,
+                                nullptr, window_class.hInstance, nullptr);
+  if (parent == nullptr) {
+    UnregisterClassW(window_class.lpszClassName, window_class.hInstance);
+    return false;
+  }
+  HWND edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD, 0, 0, 10, 10,
+                              parent, nullptr, window_class.hInstance, nullptr);
+  HWND list = CreateWindowExW(0, L"LISTBOX", L"",
+                              WS_CHILD | LBS_STANDARD, 0, 0, 10, 10, parent,
+                              nullptr, window_class.hInstance, nullptr);
+  bool ok = edit != nullptr && list != nullptr;
+  if (ok) {
+    SetWindowTextW(edit, converted.c_str());
+    ok = window_text(edit) == sample;
+  }
+  if (ok) {
+    SendMessageW(list, LB_ADDSTRING, 0,
+                 reinterpret_cast<LPARAM>(converted.c_str()));
+    const int length =
+        static_cast<int>(SendMessageW(list, LB_GETTEXTLEN, 0, 0));
+    ok = length > 0;
+    if (ok) {
+      std::wstring got(static_cast<std::size_t>(length) + 1, L'\0');
+      SendMessageW(list, LB_GETTEXT, 0, reinterpret_cast<LPARAM>(got.data()));
+      got.resize(static_cast<std::size_t>(length));
+      ok = utf8_text(got) == sample;
+    }
+  }
+  if (edit != nullptr) DestroyWindow(edit);
+  if (list != nullptr) DestroyWindow(list);
+  DestroyWindow(parent);
+  UnregisterClassW(window_class.lpszClassName, window_class.hInstance);
+  return ok;
+}
+
 std::string status_text(const Json& state, const Json& peers) {
   std::string status = "Model: " + text_of(state["model"], "not configured") +
                        "   |   Mode: " + text_of(state["mode"], "full");
@@ -204,20 +337,25 @@ std::string status_text(const Json& state, const Json& peers) {
 }
 
 void set_font(HWND control) {
-  if (control != nullptr && g_font != nullptr) SendMessageA(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+  if (control != nullptr && g_font != nullptr) {
+    SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+  }
 }
 
 void append_transcript(const std::string& text) {
   if (g_transcript == nullptr) return;
-  const int length = GetWindowTextLengthA(g_transcript);
-  SendMessageA(g_transcript, EM_SETSEL, length, length);
-  SendMessageA(g_transcript, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(text.c_str()));
-  SendMessageA(g_transcript, EM_SCROLLCARET, 0, 0);
+  const int length = GetWindowTextLengthW(g_transcript);
+  SendMessageW(g_transcript, EM_SETSEL, length, length);
+  const std::wstring wide = wide_text(text);
+  SendMessageW(g_transcript, EM_REPLACESEL, FALSE,
+               reinterpret_cast<LPARAM>(wide.c_str()));
+  SendMessageW(g_transcript, EM_SCROLLCARET, 0, 0);
 }
 
 void post_snapshot(std::unique_ptr<Snapshot> snapshot) {
   if (g_closing.load() || g_window == nullptr) return;
-  PostMessageA(g_window, kMsgSnapshot, 0, reinterpret_cast<LPARAM>(snapshot.release()));
+  PostMessageW(g_window, kMsgSnapshot, 0,
+               reinterpret_cast<LPARAM>(snapshot.release()));
 }
 
 void poll_state() {
@@ -267,9 +405,10 @@ void poll_state() {
 void start_action(Action action) {
   std::string selected_peer;
   if (action == Action::UseSelected) {
-    const int selected = static_cast<int>(SendMessageA(g_peers, LB_GETCURSEL, 0, 0));
+    const int selected =
+        static_cast<int>(SendMessageW(g_peers, LB_GETCURSEL, 0, 0));
     if (selected < 0 || static_cast<std::size_t>(selected) >= g_peer_names.size()) {
-      SetWindowTextA(g_status, "Select a peer first");
+      set_window_text(g_status, "Select a peer first");
       return;
     }
     selected_peer = g_peer_names[static_cast<std::size_t>(selected)];
@@ -292,31 +431,30 @@ void start_action(Action action) {
     auto done = std::make_unique<ActionDone>();
     done->status = status;
     if (!g_closing.load() && g_window != nullptr) {
-      PostMessageA(g_window, kMsgActionDone, 0, reinterpret_cast<LPARAM>(done.release()));
+      PostMessageW(g_window, kMsgActionDone, 0,
+                   reinterpret_cast<LPARAM>(done.release()));
     }
   }).detach();
 }
 
 void start_chat() {
   if (g_chat_running.exchange(true)) return;
-  const int length = GetWindowTextLengthA(g_input);
-  if (length <= 0) {
+  std::string message = window_text(g_input);
+  if (message.empty()) {
     g_chat_running.store(false);
     return;
   }
-  std::string message(static_cast<std::size_t>(length) + 1, '\0');
-  GetWindowTextA(g_input, message.data(), length + 1);
-  message.resize(static_cast<std::size_t>(length));
-  SetWindowTextA(g_input, "");
+  set_window_text(g_input, "");
   append_transcript("You\n" + message + "\n\n");
   EnableWindow(g_send, FALSE);
-  SetWindowTextA(g_status, "Harness is working...");
+  set_window_text(g_status, "Harness is working...");
   std::thread([message] {
     auto done = std::make_unique<ChatDone>();
     const Json result = g_client->chat(message, &done->error);
     if (done->error.empty()) done->answer = text_of(result["answer"], "(no answer)");
     if (!g_closing.load() && g_window != nullptr) {
-      PostMessageA(g_window, kMsgChatDone, 0, reinterpret_cast<LPARAM>(done.release()));
+      PostMessageW(g_window, kMsgChatDone, 0,
+                   reinterpret_cast<LPARAM>(done.release()));
     }
   }).detach();
 }
@@ -329,10 +467,10 @@ void select_tab(int tab) {
 
 LRESULT CALLBACK input_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
   if (message == WM_KEYDOWN && wparam == VK_RETURN) {
-    PostMessageA(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(kIdSend, BN_CLICKED), 0);
+    PostMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(kIdSend, BN_CLICKED), 0);
     return 0;
   }
-  return CallWindowProcA(g_input_proc, hwnd, message, wparam, lparam);
+  return CallWindowProcW(g_input_proc, hwnd, message, wparam, lparam);
 }
 
 void layout(HWND hwnd) {
@@ -392,39 +530,40 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
       g_background = CreateSolidBrush(RGB(7, 11, 18));
       g_panel_brush = CreateSolidBrush(RGB(11, 17, 28));
 
-      auto make = [&](const char* type, const char* text, DWORD style, DWORD exstyle, int id) {
-        HWND control = CreateWindowExA(
+      auto make = [&](const wchar_t* type, const wchar_t* text, DWORD style,
+                      DWORD exstyle, int id) {
+        HWND control = CreateWindowExW(
             exstyle, type, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleA(nullptr), nullptr);
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
         set_font(control);
         return control;
       };
-      make("STATIC", "PS5 HARNESS", SS_LEFT, 0, 2000);
-      make("STATIC", "Workspace", SS_LEFT, 0, 2001);
-      auto button = [&](const char* label, int id) {
-        return make("BUTTON", label, BS_PUSHBUTTON, 0, id);
+      make(L"STATIC", L"PS5 HARNESS", SS_LEFT, 0, 2000);
+      make(L"STATIC", L"Workspace", SS_LEFT, 0, 2001);
+      auto button = [&](const wchar_t* label, int id) {
+        return make(L"BUTTON", label, BS_PUSHBUTTON, 0, id);
       };
-      button("+ New session", kIdNewSession);
-      button("Workspace", kIdWorkspace);
-      button("Activity", kIdActivity);
-      button("Tools", kIdTools);
-      button("Compute", kIdCompute);
-      button("Model", kIdModel);
-      button("Refresh", kIdRefresh);
-      button("Use selected", kIdUse);
-      button("Stop", kIdStop);
-      button("Return to provider", kIdReturn);
-      g_status = make("STATIC", "Starting native desktop...", SS_LEFT, 0, 2002);
-      g_transcript = make("EDIT", "",
+      button(L"+ New session", kIdNewSession);
+      button(L"Workspace", kIdWorkspace);
+      button(L"Activity", kIdActivity);
+      button(L"Tools", kIdTools);
+      button(L"Compute", kIdCompute);
+      button(L"Model", kIdModel);
+      button(L"Refresh", kIdRefresh);
+      button(L"Use selected", kIdUse);
+      button(L"Stop", kIdStop);
+      button(L"Return to provider", kIdReturn);
+      g_status = make(L"STATIC", L"Starting native desktop...", SS_LEFT, 0, 2002);
+      g_transcript = make(L"EDIT", L"",
                           WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                           WS_EX_CLIENTEDGE, 2003);
-      g_input = make("EDIT", "", ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 2004);
-      g_send = make("BUTTON", "Send", BS_DEFPUSHBUTTON, 0, kIdSend);
-      g_panel = make("EDIT", "", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+      g_input = make(L"EDIT", L"", ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 2004);
+      g_send = make(L"BUTTON", L"Send", BS_DEFPUSHBUTTON, 0, kIdSend);
+      g_panel = make(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                      WS_EX_CLIENTEDGE, 2005);
-      g_peers = make("LISTBOX", "", WS_VSCROLL | LBS_NOTIFY, WS_EX_CLIENTEDGE, kIdPeers);
+      g_peers = make(L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY, WS_EX_CLIENTEDGE, kIdPeers);
       g_input_proc = reinterpret_cast<WNDPROC>(
-          SetWindowLongPtrA(g_input, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(input_proc)));
+          SetWindowLongPtrW(g_input, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(input_proc)));
       SetTimer(hwnd, kPollTimer, 2000, nullptr);
       layout(hwnd);
       ShowWindow(g_peers, SW_HIDE);
@@ -437,6 +576,12 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     case WM_SIZE:
       layout(hwnd);
       return 0;
+    case WM_GETMINMAXINFO: {
+      auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+      info->ptMinTrackSize.x = 980;
+      info->ptMinTrackSize.y = 640;
+      return 0;
+    }
     case WM_TIMER:
       if (wparam == kPollTimer) poll_state();
       return 0;
@@ -457,36 +602,34 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     case kMsgSnapshot: {
       std::unique_ptr<Snapshot> snapshot(reinterpret_cast<Snapshot*>(lparam));
       if (!snapshot || snapshot->tab != g_tab.load()) return 0;
-      if (!snapshot->status.empty()) SetWindowTextA(g_status, snapshot->status.c_str());
+      if (!snapshot->status.empty()) set_window_text(g_status, snapshot->status);
       if (!snapshot->transcript.empty() && !g_chat_running.load()) {
-        const int current = GetWindowTextLengthA(g_transcript);
-        std::string existing(static_cast<std::size_t>(current) + 1, '\0');
-        GetWindowTextA(g_transcript, existing.data(), current + 1);
-        existing.resize(static_cast<std::size_t>(current));
-        if (existing != snapshot->transcript) {
-          SetWindowTextA(g_transcript, snapshot->transcript.c_str());
-          SendMessageA(g_transcript, EM_SETSEL, current, current);
-          SendMessageA(g_transcript, EM_SCROLLCARET, 0, 0);
+        const int current = GetWindowTextLengthW(g_transcript);
+        if (window_text(g_transcript) != snapshot->transcript) {
+          set_window_text(g_transcript, snapshot->transcript);
+          SendMessageW(g_transcript, EM_SETSEL, current, current);
+          SendMessageW(g_transcript, EM_SCROLLCARET, 0, 0);
         }
       }
       if (!snapshot->panel.empty()) {
-        const int current = GetWindowTextLengthA(g_panel);
-        std::string existing(static_cast<std::size_t>(current) + 1, '\0');
-        GetWindowTextA(g_panel, existing.data(), current + 1);
-        existing.resize(static_cast<std::size_t>(current));
-        if (existing != snapshot->panel) SetWindowTextA(g_panel, snapshot->panel.c_str());
+        if (window_text(g_panel) != snapshot->panel) {
+          set_window_text(g_panel, snapshot->panel);
+        }
       }
-      int selected = static_cast<int>(SendMessageA(g_peers, LB_GETCURSEL, 0, 0));
+      int selected =
+          static_cast<int>(SendMessageW(g_peers, LB_GETCURSEL, 0, 0));
       std::string selected_name;
       if (selected >= 0 && static_cast<std::size_t>(selected) < g_peer_names.size()) {
         selected_name = g_peer_names[static_cast<std::size_t>(selected)];
       }
-      SendMessageA(g_peers, LB_RESETCONTENT, 0, 0);
+      SendMessageW(g_peers, LB_RESETCONTENT, 0, 0);
       g_peer_names = snapshot->peer_names;
       for (std::size_t i = 0; i < g_peer_names.size(); ++i) {
-        SendMessageA(g_peers, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(g_peer_names[i].c_str()));
+        const std::wstring item = wide_text(g_peer_names[i]);
+        SendMessageW(g_peers, LB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(item.c_str()));
         if (g_peer_names[i] == selected_name) {
-          SendMessageA(g_peers, LB_SETCURSEL, static_cast<WPARAM>(i), 0);
+          SendMessageW(g_peers, LB_SETCURSEL, static_cast<WPARAM>(i), 0);
         }
       }
       show_compute_controls(*snapshot);
@@ -499,13 +642,13 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
       if (!done) return 0;
       append_transcript(done->error.empty() ? "Harness\n" + done->answer + "\n\n"
                                            : "Error\n" + done->error + "\n\n");
-      SetWindowTextA(g_status, done->error.empty() ? "Ready" : "Turn failed");
+      set_window_text(g_status, done->error.empty() ? "Ready" : "Turn failed");
       poll_state();
       return 0;
     }
     case kMsgActionDone: {
       std::unique_ptr<ActionDone> done(reinterpret_cast<ActionDone*>(lparam));
-      if (done) SetWindowTextA(g_status, done->status.c_str());
+      if (done) set_window_text(g_status, done->status);
       poll_state();
       return 0;
     }
@@ -533,40 +676,37 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
       PostQuitMessage(0);
       return 0;
     default:
-      return DefWindowProcA(hwnd, message, wparam, lparam);
+      return DefWindowProcW(hwnd, message, wparam, lparam);
   }
-}
-
-std::vector<std::string> parse_command_line(const std::string& line) {
-  std::vector<std::string> args;
-  std::string current;
-  bool quoted = false;
-  for (std::size_t i = 0; i < line.size(); ++i) {
-    const char c = line[i];
-    if (c == '"') {
-      quoted = !quoted;
-    } else if (!quoted && (c == ' ' || c == '\t')) {
-      if (!current.empty()) {
-        args.push_back(current);
-        current.clear();
-      }
-    } else {
-      current.push_back(c);
-    }
-  }
-  if (!current.empty()) args.push_back(current);
-  return args;
 }
 
 }  // namespace
 
-int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR command_line, int) {
-  std::vector<std::string> args = parse_command_line(command_line == nullptr ? "" : command_line);
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
+  std::vector<std::string> args;
+  int wide_count = 0;
+  LPWSTR* wide_args = CommandLineToArgvW(GetCommandLineW(), &wide_count);
+  if (wide_args != nullptr) {
+    for (int i = 1; i < wide_count; ++i) args.push_back(utf8_text(wide_args[i]));
+    LocalFree(wide_args);
+  }
   bool smoke = false;
+  bool text_test = false;
   std::vector<std::string> backend_args;
   for (const std::string& arg : args) {
     if (arg == "--smoke") smoke = true;
+    else if (arg == "--text-roundtrip") text_test = true;
     else backend_args.push_back(arg);
+  }
+
+  enable_dpi_awareness();
+  if (text_test) {
+    if (!text_roundtrip()) {
+      std::printf("windows text roundtrip: failed\n");
+      return 1;
+    }
+    std::printf("windows text roundtrip: ok\n");
+    return 0;
   }
 
   g_client_owner = std::make_unique<DesktopClient>();
@@ -575,7 +715,10 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR command_line, int) {
   std::string error;
   if (!client.launch(backend_args, &error)) {
     std::printf("desktop error: %s\n", error.c_str());
-    if (!smoke) MessageBoxA(nullptr, error.c_str(), "PS5 Harness", MB_ICONERROR | MB_OK);
+    if (!smoke) {
+      MessageBoxW(nullptr, wide_text(error).c_str(), L"PS5 Harness",
+                  MB_ICONERROR | MB_OK);
+    }
     return 1;
   }
 
@@ -585,7 +728,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR command_line, int) {
     std::printf("desktop smoke: ok node=%s model=%s\n",
                 text_of(node["node"], "desktop").c_str(),
                 text_of(state["model"], "unknown").c_str());
-    OutputDebugStringA("desktop smoke: ok\n");
+    OutputDebugStringW(L"desktop smoke: ok\n");
     client.shutdown();
     return error.empty() ? 0 : 1;
   }
@@ -595,20 +738,21 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR command_line, int) {
   controls.dwICC = ICC_STANDARD_CLASSES;
   InitCommonControlsEx(&controls);
 
-  WNDCLASSEXA window_class{};
+  WNDCLASSEXW window_class{};
   window_class.cbSize = sizeof window_class;
   window_class.lpfnWndProc = window_proc;
   window_class.hInstance = instance;
-  window_class.hCursor = LoadCursorA(nullptr, IDC_ARROW);
+  window_class.hCursor =
+      LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
   window_class.hbrBackground = nullptr;
-  window_class.lpszClassName = "PS5HarnessNativeWindow";
-  if (RegisterClassExA(&window_class) == 0) {
+  window_class.lpszClassName = L"PS5HarnessNativeWindow";
+  if (RegisterClassExW(&window_class) == 0) {
     client.shutdown();
     return 1;
   }
 
-  HWND window = CreateWindowExA(
-      0, window_class.lpszClassName, "PS5 Harness",
+  HWND window = CreateWindowExW(
+      0, window_class.lpszClassName, L"PS5 Harness",
       WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
       nullptr, nullptr, instance, nullptr);
   if (window == nullptr) {
@@ -618,7 +762,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR command_line, int) {
 
   // Ask DWM for a dark title bar on Windows 10/11. Failure is harmless on older
   // Windows and keeps the native system frame.
-  if (HMODULE dwm = LoadLibraryA("dwmapi.dll")) {
+  if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) {
     using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
     auto set_attribute = reinterpret_cast<SetAttribute>(
         reinterpret_cast<void*>(GetProcAddress(dwm, "DwmSetWindowAttribute")));
@@ -634,9 +778,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR command_line, int) {
   ShowWindow(window, SW_SHOW);
   UpdateWindow(window);
   MSG message{};
-  while (GetMessageA(&message, nullptr, 0, 0) > 0) {
+  while (GetMessageW(&message, nullptr, 0, 0) > 0) {
     TranslateMessage(&message);
-    DispatchMessageA(&message);
+    DispatchMessageW(&message);
   }
 
   g_closing.store(true);
