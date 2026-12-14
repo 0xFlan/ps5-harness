@@ -62,6 +62,10 @@ int main() {
     response.status = 200;
     if (request.url.find("transcriptions") != std::string::npos) {
       response.body = "{\"text\":\"hello from audio\"}";
+    } else if (request.url.find("images/generations") != std::string::npos) {
+      response.body = "{\"data\":[{\"b64_json\":\"UE5HREFUQQ==\"}]}";
+    } else if (request.url.find("audio/speech") != std::string::npos) {
+      response.body = "AUDIODATA";
     } else {
       response.body = "{\"choices\":[{\"message\":{\"content\":\"a cat on a mat\"}}]}";
     }
@@ -79,6 +83,7 @@ int main() {
   };
   config.policy = loopback;
   config.read_guard = guard;
+  config.write_guard = guard;
   config.network_allowed = [] { return true; };
   config.base_url = "http://127.0.0.1:1/v1";
   config.api_key_env = "TEST_MEDIA_KEY";
@@ -87,7 +92,7 @@ int main() {
 
   ToolRegistry registry;
   register_media_tools(registry, config);
-  assert(registry.tools().size() == 2);
+  assert(registry.tools().size() == 4);
 
   Json audio_args = Json::object();
   audio_args["path"] = audio;
@@ -123,6 +128,34 @@ int main() {
          "What is in this image?");
   assert(body["messages"][0]["content"][1]["image_url"]["url"].as_string().rfind(
              "data:image/png;base64,", 0) == 0);
+
+  Json generate_args = Json::object();
+  generate_args["prompt"] = "a small blue square";
+  generate_args["path"] = root + "/generated.png";
+  const Json generated = call(registry, "image_generate", generate_args);
+  assert(generated["ok"].as_bool(false));
+  assert(generated["bytes"].as_number() == 7);
+  assert(captured.url == "http://127.0.0.1:1/v1/images/generations");
+  FILE* generated_file = std::fopen((root + "/generated.png").c_str(), "rb");
+  assert(generated_file != nullptr);
+  char generated_bytes[16] = {};
+  assert(std::fread(generated_bytes, 1, 7, generated_file) == 7);
+  std::fclose(generated_file);
+  assert(std::string(generated_bytes, 7) == "PNGDATA");
+
+  Json speech_args = Json::object();
+  speech_args["text"] = "read this aloud";
+  speech_args["path"] = root + "/speech.mp3";
+  const Json speech = call(registry, "speech_generate", speech_args);
+  assert(speech["ok"].as_bool(false));
+  assert(speech["bytes"].as_number() == 9);
+  assert(captured.url == "http://127.0.0.1:1/v1/audio/speech");
+
+  Json outside_generate = generate_args;
+  outside_generate["path"] = make_temp_dir() + "/outside.png";
+  const Json image_refused = call(registry, "image_generate", outside_generate);
+  assert(!image_refused["ok"].as_bool(true));
+  assert(text_of(image_refused).find("outside the write roots") != std::string::npos);
 
   bool network = false;
   MediaToolConfig closed = config;

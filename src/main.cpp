@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "ps5h/acp.h"
 #include "ps5h/agent.h"
 #include "ps5h/agents.h"
 #include "ps5h/checkpoint.h"
@@ -28,6 +29,7 @@
 #include "ps5h/federation.h"
 #include "ps5h/garlic.h"
 #include "ps5h/home_tile.h"
+#include "ps5h/hooks.h"
 #include "ps5h/json.h"
 #include "ps5h/mcp.h"
 #include "ps5h/media_tools.h"
@@ -37,6 +39,7 @@
 #include "ps5h/permissions.h"
 #include "ps5h/plugins.h"
 #include "ps5h/recon.h"
+#include "ps5h/recall.h"
 #if defined(PS5H_LOCAL_MODEL)
 #include "ps5h/local_model.h"
 #endif
@@ -658,6 +661,7 @@ void print_usage() {
       "  --approval-timeout <s> Approval wait timeout (default 120 seconds)\n"
       "  --allow-unsandboxed-shell  Permit shell on PS5 when full-access is chosen\n"
       "  --mission <file>     Run a bounded JSON mission (sequential steps and/or swarms)\n"
+      "  --acp                Serve Agent Client Protocol v1 on stdio\n"
       "  --serve <port>       Serve the token-protected API; browser UI unless --desktop\n"
       "  --serve-tls <port>   Also serve that listener over HTTPS\n"
       "  --tls-cert <file>    PEM certificate/chain for --serve-tls\n"
@@ -724,6 +728,7 @@ int main(int argc, char** argv) {
   bool skills_dir_from_flag = false;
   bool list_agents = false;
   bool agent_info = false;
+  bool acp_mode = false;
   bool system_prompt_from_config = false;
   bool plan_mode = false;
   SandboxMode sandbox_mode = SandboxMode::WorkspaceWrite;
@@ -783,6 +788,9 @@ int main(int argc, char** argv) {
   UrlPolicy policy;
   std::string system_prompt = default_system_prompt();
   std::string memory_dir;
+  std::string session_archive_dir;
+  std::string subagents_dir;
+  std::vector<HookConfig> hook_configs;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -939,6 +947,8 @@ int main(int argc, char** argv) {
       desktop = true;
       serve = true;
       serve_port = 0;
+    } else if (arg == "--acp") {
+      acp_mode = true;
     } else if (arg == "--session") {
       session_path = next("--session");
     } else if (arg == "--workspace") {
@@ -1139,6 +1149,13 @@ int main(int argc, char** argv) {
           return 1;
         }
       }
+      if (root.contains("hooks")) {
+        std::string hooks_error;
+        if (!parse_hooks(root["hooks"], &hook_configs, &hooks_error)) {
+          std::fprintf(stderr, "invalid hooks: %s\n", hooks_error.c_str());
+          return 1;
+        }
+      }
       if (root["peer_turns"].is_bool() && !peer_turns_from_flag) {
         peer_turns = root["peer_turns"].as_bool();
       }
@@ -1154,6 +1171,12 @@ int main(int argc, char** argv) {
       }
       if (root["memory_dir"].is_string()) {
         memory_dir = root["memory_dir"].as_string();
+      }
+      if (root["session_archive_dir"].is_string()) {
+        session_archive_dir = root["session_archive_dir"].as_string();
+      }
+      if (root["subagents_dir"].is_string()) {
+        subagents_dir = root["subagents_dir"].as_string();
       }
       if (root["max_steps"].is_number()) {
         max_steps = bounded_json_int(root["max_steps"].as_number(), max_steps,
@@ -1770,12 +1793,32 @@ int main(int argc, char** argv) {
   const std::string memory_block = memory_prompt(memory_text, user_text);
   if (!memory_block.empty()) system_prompt += memory_block;
 
-  // Project context files are loaded once from the workspace root. They are
+  std::string archive_root = session_archive_dir;
+  if (archive_root.empty() && !write_guard.roots().empty()) {
+    archive_root = write_guard.roots().front() + "/.ps5h/sessions";
+  }
+  std::shared_ptr<SessionArchive> session_archive;
+  if (!archive_root.empty()) {
+    session_archive = std::make_shared<SessionArchive>(archive_root, permissions);
+    const std::string recall_block = session_archive->recent_prompt();
+    if (!recall_block.empty()) system_prompt += recall_block;
+  }
+  std::string subagent_root = subagents_dir;
+  if (subagent_root.empty() && !write_guard.roots().empty()) {
+    subagent_root = write_guard.roots().front() + "/.ps5h/subagents";
+  }
+  std::shared_ptr<SubagentStore> subagent_store;
+  if (!subagent_root.empty()) {
+    subagent_store = std::make_shared<SubagentStore>(subagent_root, permissions);
+  }
+
+  // Project context files are loaded once from the workspace root down to the
+  // current directory. Nested AGENTS.md/CLAUDE.md files and @imports are
   // bounded and guarded like any other read; the block enters the system prompt
   // before the plan-mode overlay so a read-only run keeps its final rules.
   if (!write_guard.roots().empty()) {
-    const ContextLoad context_files = load_context_files(
-        write_guard.roots().front(), read_guard);
+    const ContextLoad context_files = load_context_chain(
+        write_guard.roots().front(), canonical_path("."), read_guard);
     if (!context_files.files.empty()) {
       system_prompt += context_files.block;
       runtime_log("context: " + std::to_string(context_files.files.size()) +
@@ -1783,6 +1826,15 @@ int main(int argc, char** argv) {
     }
   }
   if (plan_mode) system_prompt = add_plan_mode_prompt(system_prompt);
+
+  std::shared_ptr<HookRunner> hook_runner = std::make_shared<HookRunner>(
+      permissions, write_guard.roots().empty() ? std::string()
+                                               : write_guard.roots().front(),
+      hook_configs, plan_mode, runtime_log);
+  const auto hook_callback = [hook_runner](const std::string& event,
+                                            const Json& payload) {
+    return hook_runner->run(event, payload);
+  };
 
   ToolRegistry registry;
   // The registry lives on this stack for the whole run; the shared owner exists
@@ -1803,6 +1855,9 @@ int main(int argc, char** argv) {
   context.skills_dir = skills_dir;
   context.memory_dir = memory_root;
   register_builtin_tools(registry, context);
+  if (session_archive) {
+    registry.add(make_memory_recall_tool(session_archive));
+  }
   registry.add(make_shell_tool(permissions));
 
   ReconContext recon;
@@ -1849,6 +1904,7 @@ int main(int argc, char** argv) {
   media.env = env;
   media.policy = policy;
   media.read_guard = read_guard;
+  media.write_guard = write_guard;
   media.network_allowed = web.network_allowed;
   media.base_url = config.base_url;
   media.vision_model = config.model;
@@ -1945,8 +2001,10 @@ int main(int argc, char** argv) {
   delegation.policy = policy;
   delegation.secrets = secrets;
   delegation.permissions = permissions.get();
+  delegation.subagents = subagent_store;
   delegation.budget = budget;
   delegation.parent_system_prompt = system_prompt;
+  delegation.on_hook = hook_callback;
   delegation.parent_max_steps = max_steps;
   delegation.model_locked = model_from_flag;
   delegation.max_steps_locked = max_steps_from_flag;
@@ -2047,6 +2105,44 @@ int main(int argc, char** argv) {
 #endif
   }
 
+  if (acp_mode) {
+    AgentOptions options;
+    options.max_steps = max_steps;
+    options.system_prompt = system_prompt;
+    options.on_hook = hook_callback;
+    // stdout is the ACP transport. Final text is delivered by the protocol,
+    // never by the console say() callback.
+    LogFn acp_say = [](const std::string&) {};
+    Agent agent(config, http, registry, env, runtime_log, acp_say, policy,
+                secrets, budget);
+    agent.set_permissions(permissions.get());
+    if (!compute_token.empty()) agent.set_compute_token(compute_token);
+    for (const std::shared_ptr<McpClient>& client : mcp_clients) {
+      if (client) {
+        client->set_sampler([&agent](const Json& params) {
+          return agent.sample(params);
+        });
+      }
+    }
+    AcpServer acp(
+        agent, options, permissions, session_archive,
+        [](const Json& message) {
+          std::printf("%s\n", message.dump().c_str());
+          std::fflush(stdout);
+        },
+        runtime_log);
+    const int acp_result = acp.run();
+#if defined(PS5H_LOCAL_MODEL)
+    if (config.local_model) {
+      local_model.stop();
+      std::fflush(stdout);
+      std::fflush(stderr);
+      std::_Exit(acp_result);
+    }
+#endif
+    return acp_result;
+  }
+
   if (serve) {
     if (session_path.empty()) {
       session_path = write_guard.roots().front() + "/ps5h-session.json";
@@ -2087,6 +2183,7 @@ int main(int argc, char** argv) {
     AgentOptions options;
     options.max_steps = max_steps;
     options.system_prompt = active_prompt;
+    options.on_hook = hook_callback;
 
     Agent agent(config, http, registry, env, runtime_log, say, policy, secrets,
                 budget);
@@ -2115,6 +2212,7 @@ int main(int argc, char** argv) {
     server.native_desktop = desktop;
     server.context_chars = context_chars;
     server.permissions = permissions;
+    server.archive = session_archive;
     server.checkpoints = checkpoints;
     server.http = http;
     server.ui = console_ui;
@@ -2149,6 +2247,7 @@ int main(int argc, char** argv) {
   AgentOptions options;
   options.max_steps = max_steps;
   options.system_prompt = system_prompt;
+  options.on_hook = hook_callback;
 
   Agent agent(config, http, registry, env, runtime_log, say, policy, secrets,
               budget);

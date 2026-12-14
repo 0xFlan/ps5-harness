@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ps5h/agents.h"
+#include "ps5h/session.h"
 
 namespace ps5h {
 namespace {
@@ -91,7 +92,8 @@ Delegator::Delegator(DelegationConfig config)
 Json Delegator::run(const std::string& profile_name, const std::string& task,
                     int depth, const std::string& current_profile,
                     const ToolRegistry& tools,
-                    const DelegationLimits& limits) {
+                    const DelegationLimits& limits,
+                    const std::string& resume_id) {
   const int child_depth = depth + 1;
   if (config_.log) {
     config_.log("delegate call profile=" + profile_name + " from_depth=" +
@@ -142,6 +144,12 @@ Json Delegator::run(const std::string& profile_name, const std::string& task,
   if (requested_steps < 1) {
     return fail("delegation step reservation is zero");
   }
+  // A resumed child returns unused tokens; request at most what is left so a
+  // second turn is not refused by a one-token rounding difference.
+  const long long available_tokens = budget_.tokens_remaining();
+  if (available_tokens > 0 && requested_tokens > available_tokens) {
+    requested_tokens = available_tokens;
+  }
 
   std::string budget_error;
   if (!budget_.reserve(requested_steps, requested_tokens, &budget_error)) {
@@ -175,7 +183,8 @@ Json Delegator::run(const std::string& profile_name, const std::string& task,
 
   if (config_.log) {
     config_.log("delegate -> profile=" + profile.name + " depth=" +
-                std::to_string(child_depth) + " task=" + clip(task, 200));
+                std::to_string(child_depth) + " task=" + clip(task, 200) +
+                (resume_id.empty() ? std::string() : " resume=" + resume_id));
   }
 
   auto answer = std::make_shared<std::string>();
@@ -193,9 +202,74 @@ Json Delegator::run(const std::string& profile_name, const std::string& task,
   AgentOptions child_options;
   child_options.max_steps = requested_steps;
   child_options.system_prompt = child_prompt;
+  child_options.on_hook = config_.on_hook;
+
+  ChatSession child_session;
+  child_session.system_prompt = child_prompt;
+  if (!resume_id.empty()) {
+    if (!config_.subagents) {
+      budget_.settle(requested_steps, requested_tokens, 0, 0, true);
+      return fail("child resume is not configured");
+    }
+    std::string saved_profile;
+    Json saved_messages;
+    std::string load_error;
+    if (!config_.subagents->load(resume_id, &saved_profile, &saved_messages,
+                                 &load_error)) {
+      budget_.settle(requested_steps, requested_tokens, 0, 0, true);
+      return fail("cannot resume child: " + load_error);
+    }
+    if (!saved_profile.empty() && saved_profile != profile.name) {
+      budget_.settle(requested_steps, requested_tokens, 0, 0, true);
+      return fail("child " + resume_id + " belongs to profile " +
+                  saved_profile);
+    }
+    child_session.id = resume_id;
+    child_session.messages = std::move(saved_messages);
+    child_session.system_prompt = child_prompt;
+    if (child_session.messages.size() > 0 &&
+        child_session.messages[0]["role"].as_string() == "system") {
+      // A profile prompt edit applies to the next resumed turn.
+      child_session.messages[0]["content"] = child_prompt;
+    }
+    if (child_session.messages.size() == 0 ||
+        child_session.messages[0]["role"].as_string() != "system") {
+      Json system = Json::object();
+      system["role"] = "system";
+      system["content"] = child_prompt;
+      child_session.messages.items().insert(child_session.messages.items().begin(),
+                                            std::move(system));
+    }
+  } else {
+    child_session.reset(child_prompt);
+  }
 
   AgentRunStats stats;
-  const bool ok = child.run(task, child_options, &stats);
+  bool ok = false;
+  std::string child_error;
+  if (child_session.messages.size() == 0) {
+    child_session.reset(child_prompt);
+  }
+  // A resumed transcript already has its earlier turns; send() appends the new
+  // user task and continues. A new child uses the same path so the stored
+  // transcript and the returned answer cannot diverge.
+  ok = child_session.send(child, task, child_options, &*answer, &child_error);
+  stats = child_session.last_stats;
+  if (config_.subagents) {
+    std::string save_error;
+    if (!config_.subagents->save(child_session.id, profile.name,
+                                 child_session.messages, &save_error) &&
+        config_.log) {
+      config_.log("subagent store: " + save_error);
+    }
+  }
+  if (config_.on_hook) {
+    Json hook_payload = Json::object();
+    hook_payload["profile"] = profile.name;
+    hook_payload["child"] = child_session.id;
+    hook_payload["ok"] = ok;
+    config_.on_hook("subagent_stop", hook_payload);
+  }
   budget_.settle(requested_steps, requested_tokens, stats.steps,
                  stats.total_tokens,
                  stats.usage_reported && stats.usage_complete);
@@ -209,10 +283,12 @@ Json Delegator::run(const std::string& profile_name, const std::string& task,
   out["usage_reported"] = stats.usage_reported;
   out["remaining_steps"] = budget_.steps_remaining();
   out["remaining_tokens"] = budget_.tokens_remaining();
+  out["child_id"] = child_session.id;
+  out["resumed"] = !resume_id.empty();
   if (ok) {
     out["answer"] = *answer;
   } else {
-    out["error"] = "delegate did not finish";
+    out["error"] = child_error.empty() ? "delegate did not finish" : child_error;
   }
 
   if (config_.log) {
@@ -327,6 +403,11 @@ Tool make_delegate_tool(std::shared_ptr<Delegator> delegator, int depth,
   properties["task"] = Json::object();
   properties["task"]["type"] = "string";
   properties["task"]["description"] = "Subtask for the child agent";
+  properties["resume_id"] = Json::object();
+  properties["resume_id"]["type"] = "string";
+  properties["resume_id"]["description"] =
+      "Optional child_id returned by an earlier delegate call; continues that "
+      "child's transcript instead of starting a new one";
   tool.parameters = Json::object();
   tool.parameters["type"] = "object";
   tool.parameters["properties"] = properties;
@@ -352,7 +433,9 @@ Tool make_delegate_tool(std::shared_ptr<Delegator> delegator, int depth,
       out["error"] = "delegate tool registry is no longer available";
       return out;
     }
-    return delegator->run(profile, task, depth, current_profile, *tools);
+    return delegator->run(profile, task, depth, current_profile, *tools,
+                          DelegationLimits(),
+                          arguments["resume_id"].as_string());
   };
   return tool;
 }

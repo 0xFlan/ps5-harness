@@ -15,6 +15,7 @@ namespace ps5h {
 
 class ConsoleUi;
 class PermissionManager;
+class SessionArchive;
 
 // Shared with the agent's log callback so the browser can poll live activity
 // while a turn is running.
@@ -52,6 +53,10 @@ struct ServerOptions {
   // Shared sandbox and approval policy. The browser approval endpoint resolves
   // the same broker the agent waits on.
   std::shared_ptr<PermissionManager> permissions;
+  // Bounded cross-session archive. Null disables recall persistence; the
+  // read-only memory_recall tool is still registered when the main process has
+  // an archive.
+  std::shared_ptr<SessionArchive> archive;
   // Workspace snapshots and rewind. Null disables the checkpoint routes and
   // tools; the agent still runs normally.
   std::shared_ptr<CheckpointManager> checkpoints;

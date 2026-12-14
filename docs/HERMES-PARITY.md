@@ -13,46 +13,46 @@ Target: Hermes Agent v1.0.2.
 
 | Area | Hermes Agent v1.0.2 | PS5 Harness | State |
 |---|---|---|---|
-| Models | Any provider, routing, fallback and credential pools | OpenAI-compatible presets, local GGUF and peer compute fallback | Fallback: one active provider plus peer compute; no credential pool |
-| Tools | Web search, terminal, files, memory, delegation, browser and image generation | `fs_*`, `shell`, `http_get`, `download`, recon, screen, peers, `delegate`, `swarm`, `skill`, `memory`, endpoint and plugin tools, plus `web_search`, `browser_open`, `browser_find`, `browser_links`, `media_transcribe` and `media_vision` | Covered for the requested tool set; image generation is not exposed |
+| Models | Any provider, routing, fallback and credential pools | OpenAI-compatible presets, local GGUF and one peer compute fallback | Different: one active provider plus peer compute; no credential pool |
+| Tools | Web search, terminal, files, memory, delegation, browser and image generation | `fs_*`, `shell`, `http_get`, `download`, recon, screen, peers, `delegate`, `swarm`, `skill`, `memory`, endpoint and plugin tools, plus `web_search`, `browser_open`, `browser_find`, `browser_links`, `media_transcribe`, `media_vision`, `image_generate` and `speech_generate` | Covered; `media_tools_test` exercises the images and speech endpoints and write-root refusal |
 | Shell access | Sandboxed terminal | Seatbelt on macOS, bubblewrap on Linux, permissions-only fallback on PS5 and Windows when explicitly enabled | Covered with fallback |
 | Approvals | Approval policies and prompts | Manual, smart and never policies. Browser, native and terminal prompts. Timeout denies. | Covered on host |
 | Sandbox modes | Read-only, workspace and full access | Read-only, workspace-write and full-access with OS enforcement where present; permissions-only fallback is labelled `unsandboxed` | Covered on host |
 | Network control | Policy and allow lists | Off by default outside full access. Domain allow and deny lists for shell, web, media and MCP HTTP. | Covered on host |
-| Skills | `agentskills.io` format, self-created and self-improved | Local `SKILL.md` packs and six built-in packs | Fallback: packs are loaded from disk; the agent cannot create or improve one |
-| Persistent memory | `MEMORY.md`, `USER.md`, cross-session recall and providers | Bounded `MEMORY.md` and `USER.md`, read, search, append and replace, prompt injection, plus session search | Fallback: no cross-session recall provider |
-| Context files | `AGENTS.md`, `CLAUDE.md`, `.hermes.md`, `SOUL.md` | Root `.hermes.md`, `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, `SOUL.md` and `.cursorrules`, capped at 16 KiB per file and 32 KiB total | Fallback: root files only, no nested import chain |
+| Skills | `agentskills.io` format, self-created and self-improved | Local `SKILL.md` packs and six built-in packs | Different: packs are loaded from disk; the agent cannot create or improve one |
+| Persistent memory | `MEMORY.md`, `USER.md`, cross-session recall and providers | Bounded `MEMORY.md` and `USER.md`, read, search, append and replace, prompt injection, a bounded session archive and the read-only `memory_recall` tool | Covered; `memory_test` and `recall_test` cover writes, search, read-only denial and pruning |
+| Context files | `AGENTS.md`, `CLAUDE.md`, `.hermes.md`, `SOUL.md` | Root-to-cwd `.hermes.md`, `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, `SOUL.md` and `.cursorrules`, plus bounded cycle-safe `@imports`; 16 KiB per file and 32 KiB total | Covered; `context_test` covers nested files, imports, cycles and symlink escape |
 | Checkpoints | Snapshot and rollback | `checkpoint_create`, `checkpoint_list`, `checkpoint_diff`, `checkpoint_rewind`; bounded snapshots under `.ps5h/checkpoints`; server create/list/diff/rewind endpoints | Covered |
-| Scheduled tasks | Natural-language and cron jobs | One-shot missions | Fallback: missions run once; no cron scheduler |
-| Subagents | Up to 10, isolated context, resume | `delegate` and `swarm`, depth 2, shared budget | Fallback: no child resume |
-| Code execution | Sandboxed Python with tool RPC | `shell` can run Python inside the same permission gate | Fallback: no separate Python tool-RPC bridge |
+| Scheduled tasks | Natural-language and cron jobs ([Claude Code scheduled tasks](https://code.claude.com/docs/en/scheduled-tasks)) | Bounded one-shot missions and lifecycle hooks; no always-on daemon by design | Different: this harness does not add a scheduler process; use cron or a launcher for recurring work |
+| Subagents | Up to 10, isolated context, resume | `delegate` and `swarm`, depth 2, shared budget, bounded child store and `resume_id` | Covered; `subagent_test` resumes a transcript and checks the read-only fallback |
+| Code execution | Sandboxed Python with tool RPC | `shell` can run Python inside the same permission gate | Different: no separate Python tool-RPC bridge |
 | MCP | stdio and HTTP, filters, sampling | stdio and HTTP JSON-RPC, SSE responses, auth headers, session-id propagation, startup handshake, `tools/list`, `tools/call`, timeouts, allow and deny filters, sampling callback | Covered |
-| Messaging | Telegram, Discord, Slack, WhatsApp, Signal and email | Native desktop, console UI and token HTTP API | Fallback: no chat-network bridge |
+| Messaging | Telegram, Discord, Slack, WhatsApp, Signal and email; [Claude Code channels](https://code.claude.com/docs/en/channels) | Native desktop, console UI, token HTTP API and LAN peer turns; no chat-network bridge | Different: a chat bridge would add an always-on inbound listener, which this mission excludes |
 | Web and browser | Search and browser automation | `web_search`, `browser_open`, `browser_find`, `browser_links` with URL policy, read guard and size caps | Covered |
-| Voice, vision and media | Voice, image input, image generation, TTS | Browser dictation; `media_transcribe` and `media_vision` with path guard, size caps and network gate | Covered for voice and vision input; no image generation or TTS |
-| Provider routing | Sorting, allow and deny lists, fallback | One active provider, plus peer compute | Fallback: peer compute is the fallback path |
-| API and editor integration | OpenAI-compatible server and ACP | Token JSON API, OpenAI-compatible compute route, SSE chat stream | Fallback: no ACP editor bridge |
-| Plugins | Tools, hooks, providers, context engines and a catalog | C ABI tools from one directory | Fallback: tools only |
+| Voice, vision and media | Voice, image input, image generation, TTS | Browser dictation; `media_transcribe`, `media_vision`, `image_generate` and `speech_generate` with path guard, size caps and network gate | Covered. Codex documents [image generation](https://developers.openai.com/codex/cli/features) and [voice](https://learn.chatgpt.com/docs/features/voice); Claude Code documents [voice dictation](https://code.claude.com/docs/en/voice-dictation). Both output paths are local tools here |
+| Provider routing | Sorting, allow and deny lists, fallback | One active provider, plus peer compute | Different: peer compute is the fallback path |
+| API and editor integration | OpenAI-compatible server and ACP | Token JSON API, OpenAI-compatible compute route, SSE chat stream and ACP v1 over stdio (`--acp`) | Covered; `acp_test` covers initialize, session/new, prompt streaming, read-only tool denial and the permission allow round trip |
+| Plugins | Tools, hooks, providers, context engines and a catalog | C ABI tools from one directory; lifecycle hooks are config-level | Different: tools only for the plugin ABI |
 | Desktop | Desktop app and web app | Native AppKit, Win32 and GTK3 apps; browser workspace | Covered |
-| Always on | Login start, hot-add and restart recovery | No login start. The console payload is relaunched after a reboot. | Fallback: manual relaunch |
+| Always on | Login start, hot-add and restart recovery | No login start. The console payload is relaunched after a reboot. | Different: manual relaunch; no background daemon |
 | Unique here | Cloud machines | Runs on a PS5 and shares a model over a LAN compute mesh | Different |
 
 ## Codex and Claude Code baseline
 
 | Area | Codex / Claude Code | PS5 Harness | State |
 |---|---|---|---|
-| Project instructions | `AGENTS.md` chains, `CLAUDE.md` imports and scoped rules | Root files with per-file and total caps | Fallback: root files only |
+| Project instructions | `AGENTS.md` chains, `CLAUDE.md` imports and scoped rules | Root-to-cwd files, `AGENTS.override.md`, bounded `@imports`, per-file and total caps | Covered; `context_test` covers a nested chain, an import and a cycle |
 | Workspace access | Selected project folder with OS sandbox modes | `--workspace`, `PS5H_WORKSPACE`, canonical path guards and three sandbox modes | Covered on host |
 | Shell and approvals | Sandboxed shell, approval policies and permission modes | `shell`, manual/smart/never approvals, browser/native/terminal prompts and fail-closed timeout | Covered on host |
 | Network controls | Sandboxed network with rules | Network off by default, opt-in, domain allow and deny lists for shell, web, media and MCP HTTP | Covered on host |
 | Checkpoints | Snapshot, diff, rewind and fork | Checkpoint tools and server endpoints; session fork endpoint and `ChatSession::fork()` | Covered |
 | MCP | stdio, HTTP/SSE, auth and filters | stdio and HTTP/SSE, auth headers, session-id propagation, sampling and per-server allow/deny filters | Covered |
-| Subagents | Isolated contexts, background runs and resume | `delegate` and `swarm` with a shared budget | Fallback: no child resume |
+| Subagents | Isolated contexts, background runs and resume | `delegate` and `swarm` with a shared budget, bounded child store and `resume_id` | Covered; `subagent_test` resumes the same child id and checks profile binding |
 | Turn control | Token streaming, interrupt and steering | SSE `/api/chat/stream`, cooperative cancel through `/api/chat/cancel`, browser Stop button, native Stop turn buttons and `DesktopClient::chat_stream` in the AppKit, Win32 and GTK3 apps | Covered |
 | Sessions | Continue, resume by id, fork and search | Persisted JSON session, auto-resume, `fork()` and `search()`; server fork and search endpoints | Covered |
-| Memory | Cross-session recall and topic files | Bounded `MEMORY.md` and `USER.md`, plus session search | Fallback: no cross-session recall provider |
-| Hooks and automation | Lifecycle hooks, schedules and background jobs | One-shot missions and swarms | Fallback: no lifecycle hook bus |
-| Model controls | Aliases, reasoning effort and fallback chains | Runtime model switch, token and step budgets | Fallback: no alias table or fallback chain |
+| Memory | Cross-session recall and topic files | Bounded `MEMORY.md` and `USER.md`, session search, bounded archive and `memory_recall` | Covered; `recall_test` covers archive search and read-only refusal |
+| Hooks and automation | Lifecycle hooks, schedules and background jobs | Config-driven lifecycle hooks, one-shot missions and swarms; no scheduler daemon | Covered for hooks (`hooks_test`); schedules are Different by the no-always-on constraint |
+| Model controls | Aliases, reasoning effort and fallback chains | Runtime model switch, token and step budgets | Different: no alias table or fallback chain |
 | Read and write reach | Project root with shell reach | Workspace tools plus sandboxed shell, workspace-write and full-access | Covered on host |
 
 ## Permission layer
@@ -77,7 +77,11 @@ checkpoint and MCP paths use the same gate; they do not add a second policy.
 | Smart policy classifies commands | `ls` is allowed; `rm -rf` requires an approval | Covered on host |
 | Approval state and resolution reach the UI | A live stub turn opened the browser modal for `fs_write`. Deny returned a tool error and left the file absent; approve wrote the file. `permissions_test` checks the pending `id`, `risky`, denial and timeout; `server_test` checks `/api/state.sandbox` and `/api/approval` | Covered on host |
 | Sandbox and policy are visible | `/api/state.sandbox`, native status line, console fields and browser status pill | Covered on host |
-| Web, browser and media tools follow network policy | `permissions_test` denies `web_search`, `browser_open`, `browser_find`, `browser_links`, `media_transcribe` and `media_vision` when network is off | Covered on host |
+| Web, browser and media tools follow network policy | `permissions_test` denies `web_search`, `browser_open`, `browser_find`, `browser_links`, `media_transcribe`, `media_vision` and `image_generate` when network is off; `media_tools_test` checks the image write root and base64 path | Covered on host |
+| Lifecycle hooks use the shell gate | `hooks_test` runs only when `authorize_tool("shell")` permits it; manual approvals without a prompt deny, network-off commands are refused and plan mode blocks every hook | Covered on host |
+| Hooks fire on real agent events | `hooks_test` drives a tool-call round trip through `Agent` and checks `session_start`, `user_prompt`, `pre_tool`, `post_tool` and `stop` markers | Covered on host |
+| Cross-session and child stores stay bounded | `recall_test` prunes records and refuses read-only writes; `subagent_test` checks read-only persistence refusal and profile binding; both stores use a dedicated `PathGuard` | Covered on host |
+| ACP inherits the gate | `acp_test` sends a real read-only `memory` call (denied before the handler writes), then a manual approval round trip: `session/request_permission`, an `allow` response and the approved handler write | Covered on host |
 | Checkpoint writes follow read/write policy | `permissions_test` denies `checkpoint_create` and `checkpoint_rewind` in read-only mode | Covered on host |
 | Checkpoint paths stay inside the workspace | `checkpoint_test` rejects traversal ids and paths, caps files and bytes, and restores only guarded paths | Covered on host |
 | Streaming and cancel do not bypass the gate | `server_test` runs a streamed turn through the same agent and permission manager, then cancels; `stream_test` covers split SSE chunks, tool calls and cancellation | Covered on host |
@@ -92,10 +96,23 @@ checkpoint and MCP paths use the same gate; they do not add a second policy.
 
 The host suite is `make test`. It includes `stream_test`, `checkpoint_test`,
 `web_tools_test`, `media_tools_test`, `mcp_test`, `permissions_test`,
-`session_test` and `server_test`. `mcp_test` exercises HTTP auth, a real
-`Mcp-Session-Id` round trip, SSE tool results and sampling. The server test starts a real loopback server
-and exercises SSE streaming, cancel, checkpoint create/list/diff/rewind, session
-fork and session search.
+`session_test`, `server_test`, `hooks_test`, `context_test`, `recall_test`,
+`subagent_test` and `acp_test`. `mcp_test` exercises HTTP auth, a real
+`Mcp-Session-Id` round trip, SSE tool results and sampling. `server_test` starts
+a real loopback server and exercises SSE streaming, cancel, checkpoint
+create/list/diff/rewind, session fork and session search. `hooks_test` drives
+real lifecycle events through the permission layer. `context_test` covers the
+root-to-cwd chain, imports, cycles and symlink escape. `recall_test` covers the
+bounded archive, literal recall and read-only refusal. `subagent_test` resumes a
+child and checks the read-only fallback. `acp_test` covers initialize,
+session/new, streamed prompt updates, a tool call denied by read-only mode and
+the `session/request_permission` allow round trip.
+
+Local gate on 2026-12-14: `make clean && make -j4 test` passed; a real
+`./build/harness --acp` initialize request returned the v1 capability object;
+`make desktop-bundle` and `PS5Harness --smoke` passed in read-only and
+workspace-write; the PS5 package build produced a 22,334,688-byte `eboot.bin`;
+and the new and changed sources passed MinGW `-Werror -fsyntax-only` checks.
 
 The PS5 package build is:
 
@@ -124,6 +141,11 @@ These paths were not run in this work:
   approve/deny API path were tested.
 - A LAN peer turn between two physical machines. Windows CI runs a two-node
   loopback peer test with network enabled.
+- A real ACP editor client. `acp_test` drives the same JSON-RPC handler over a
+  captured writer, and a `--acp` initialize smoke ran through the real stdio
+  loop. No editor client has attached on this machine.
+- A recurring scheduler or chat-network inbound bridge. These are deliberately
+  not implemented because they require always-on background work.
 
 The host suite, macOS bundle smoke runs in both modes, and the PS5 package build
 are separate checks. Run `make test`, `PS5Harness --smoke` and the PS5 build

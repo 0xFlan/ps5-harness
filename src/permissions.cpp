@@ -169,6 +169,7 @@ bool network_tool(const std::string& name) {
          name == "web_search" || name == "browser_open" ||
          name == "browser_find" || name == "browser_links" ||
          name == "media_transcribe" || name == "media_vision" ||
+         name == "image_generate" || name == "speech_generate" ||
          name.rfind("ep_", 0) == 0;
 }
 
@@ -180,7 +181,9 @@ bool read_only_write_tool(const std::string& name) {
          name == "screen_type" || name == "screen_flow" ||
          name == "save_mount" || name == "save_patch" ||
          name == "save_unmount" || name == "checkpoint_create" ||
-         name == "checkpoint_rewind" || name == "session_fork";
+         name == "checkpoint_rewind" || name == "session_fork" ||
+         name == "session_archive" || name == "subagent_resume" ||
+         name == "image_generate" || name == "speech_generate";
 }
 
 std::string host_from_url(const std::string& url) {

@@ -283,6 +283,48 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
         "The user cancelled this turn. No pending tool call was executed.";
     messages->push_back(notice);
   };
+  const auto run_hook = [&options](const std::string& event,
+                                   const Json& payload) -> Json {
+    if (!options.on_hook) return Json();
+    return options.on_hook(event, payload);
+  };
+  const auto hook_ok = [](const Json& result) {
+    return !result.is_object() || result["ok"].as_bool(true);
+  };
+  bool stopped_ok = false;
+  struct StopHook {
+    const std::function<Json(const std::string&, const Json&)>* callback;
+    bool* ok;
+    ~StopHook() {
+      if (callback == nullptr || !*callback) return;
+      Json payload = Json::object();
+      payload["ok"] = *ok;
+      (*callback)("stop", payload);
+    }
+  } stop_hook{&options.on_hook, &stopped_ok};
+
+  Json session_start = Json::object();
+  session_start["source"] = "agent";
+  if (!hook_ok(run_hook("session_start", session_start))) {
+    log_("session_start hook blocked the turn");
+    return false;
+  }
+  std::string prompt_text;
+  for (const Json& item : messages->items()) {
+    if (item["role"].as_string() == "user") {
+      prompt_text = item["content"].as_string();
+    }
+  }
+  {
+    Json payload = Json::object();
+    payload["prompt"] = prompt_text;
+    const Json hook = run_hook("user_prompt", payload);
+    if (!hook_ok(hook)) {
+      log_("user_prompt hook blocked the turn: " +
+           hook["error"].as_string("blocked"));
+      return false;
+    }
+  }
 
   if (cancel_requested()) {
     if (stats != nullptr) stats->cancelled = true;
@@ -313,6 +355,7 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
       if (answer != nullptr) {
         *answer = text;
       }
+      stopped_ok = true;
       say_(text);
       return true;
     }
@@ -361,6 +404,20 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
           continue;
         }
       }
+      {
+        Json payload = Json::object();
+        payload["tool"] = name;
+        payload["arguments"] = arguments;
+        const Json hook = run_hook("pre_tool", payload);
+        if (!hook_ok(hook)) {
+          const std::string reason =
+              "tool error: pre_tool hook blocked: " +
+              secrets_.redact(hook["error"].as_string("blocked"));
+          results[i] = reason;
+          log_(reason);
+          continue;
+        }
+      }
 
       log_("tool " + name + " " +
            clip(secrets_.redact(arguments.dump()), 300));
@@ -389,6 +446,16 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
       }
       // Single choke point: nothing leaves for the provider unredacted.
       results[outcome.index] = secrets_.redact(content);
+      Json payload = Json::object();
+      payload["tool"] = calls[outcome.index]["function"]["name"].as_string();
+      payload["ok"] = outcome.error.empty();
+      payload["result"] = clip(results[outcome.index], 2000);
+      const Json hook = run_hook("post_tool", payload);
+      if (!hook_ok(hook)) {
+        results[outcome.index] += "\n[post_tool hook failed: " +
+                                  secrets_.redact(hook["error"].as_string("blocked")) +
+                                  "]";
+      }
     }
 
     for (std::size_t i = 0; i < calls.size(); ++i) {

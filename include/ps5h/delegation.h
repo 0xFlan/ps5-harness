@@ -10,6 +10,7 @@
 #include "ps5h/policy.h"
 #include "ps5h/runtime.h"
 #include "ps5h/secrets.h"
+#include "ps5h/subagents.h"
 
 namespace ps5h {
 
@@ -54,8 +55,12 @@ struct DelegationConfig {
   UrlPolicy policy;
   SecretSet secrets;
   PermissionManager* permissions = nullptr;
+  std::shared_ptr<SubagentStore> subagents;
   RuntimeBudget budget;
   std::string parent_system_prompt;
+  // Child runs receive the same lifecycle hook callback as the parent; the
+  // callback re-enters the shared permission layer for every hook command.
+  std::function<Json(const std::string&, const Json&)> on_hook;
   int parent_max_steps = 32;
   bool model_locked = false;       // --model wins over a child profile
   bool max_steps_locked = false;   // --max-steps wins over a child profile
@@ -68,7 +73,8 @@ class Delegator : public std::enable_shared_from_this<Delegator> {
 
   Json run(const std::string& profile_name, const std::string& task, int depth,
            const std::string& current_profile, const ToolRegistry& tools,
-           const DelegationLimits& limits = DelegationLimits());
+           const DelegationLimits& limits = DelegationLimits(),
+           const std::string& resume_id = std::string());
 
   // Runs independent child tasks in parallel, bounded by kMaxSwarmWidth and by
   // the same depth/budget/registry rules as delegate. Results preserve input

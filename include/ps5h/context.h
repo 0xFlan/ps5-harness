@@ -33,4 +33,14 @@ ContextLoad load_context_files(const std::string& directory,
                                std::size_t max_total_bytes = 32768,
                                std::size_t max_file_bytes = 16384);
 
+// Same formats, walked from the workspace root down to `cwd`, so a project
+// can keep instructions next to the code being edited. `@relative/path` lines
+// are imported Claude Code style, up to 4 levels and 48 files. Imports are
+// cycle-safe and pass the same read guard and secret-name policy.
+ContextLoad load_context_chain(const std::string& workspace_root,
+                               const std::string& cwd,
+                               const PathGuard& read_guard,
+                               std::size_t max_total_bytes = 32768,
+                               std::size_t max_file_bytes = 16384);
+
 }  // namespace ps5h

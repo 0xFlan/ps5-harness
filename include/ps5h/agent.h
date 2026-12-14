@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "ps5h/core.h"
@@ -46,6 +47,10 @@ struct AgentOptions {
   // Cooperative stop. It is polled during the model request, before tool
   // execution and between steps. A cancelled turn never runs a pending tool.
   std::function<bool()> cancel;
+  // Optional lifecycle hook callback. It must return {"ok":true} to continue;
+  // the host supplies a HookRunner, which routes every command through the
+  // permission layer. A null callback means no hooks are configured.
+  std::function<Json(const std::string&, const Json&)> on_hook;
 };
 
 // Usage for one agent run. A delegator charges the child's own steps/tokens

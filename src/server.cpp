@@ -1,5 +1,7 @@
 #include "ps5h/server.h"
 
+#include "ps5h/recall.h"
+
 #include "ps5h/console_ui.h"
 #include "ps5h/net.h"
 #include "ps5h/permissions.h"
@@ -823,6 +825,14 @@ Json run_turn(Shared* shared, const std::string& message,
   std::string save_error;
   if (!shared->session->save(shared->options.session_path, &save_error)) {
     shared->log("session save failed: " + save_error);
+  }
+  if (shared->options.archive) {
+    std::string archive_error;
+    if (!shared->options.archive->save(shared->session->id,
+                                      shared->session->messages,
+                                      &archive_error)) {
+      shared->log("session archive: " + archive_error);
+    }
   }
   refresh_metadata(shared);
   Json body = Json::object();

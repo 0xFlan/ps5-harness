@@ -171,6 +171,12 @@ void test_read_only_denies_mutating_tool() {
       "fs_write", Json::parse("{\"path\":\"./x\",\"content\":\"x\"}"));
   assert(!decision.allowed);
   assert(decision.reason.find("read-only") != std::string::npos);
+  for (const char* name : {"image_generate", "speech_generate",
+                           "session_archive", "subagent_resume"}) {
+    const ApprovalDecision gate = permissions.authorize_tool(name, Json::object());
+    assert(!gate.allowed);
+    assert(gate.reason.find("read-only") != std::string::npos);
+  }
 }
 
 void test_network_tools_follow_policy() {
@@ -181,7 +187,8 @@ void test_network_tools_follow_policy() {
   assert(!blocked.allowed);
   assert(blocked.reason.find("network is disabled") != std::string::npos);
   for (const char* name : {"web_search", "browser_open", "browser_find",
-                           "browser_links", "media_transcribe", "media_vision"}) {
+                           "browser_links", "media_transcribe", "media_vision",
+                           "image_generate", "speech_generate"}) {
     const ApprovalDecision gate = offline.authorize_tool(name, Json::object());
     assert(!gate.allowed);
     assert(gate.reason.find("network is disabled") != std::string::npos);

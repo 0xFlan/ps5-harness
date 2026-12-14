@@ -3,6 +3,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -201,6 +202,91 @@ HttpResponse post_json(const MediaToolConfig& config, const std::string& url,
   return response;
 }
 
+bool base64_decode(const std::string& input, std::string* out, std::string* error) {
+  static constexpr signed char kValues[256] = {
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 62, -1, -1, -1, 63,
+      52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, -2, -1, -1,
+      -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+      15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, -1,
+      -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+      41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, -1, -1, -1, -1, -1};
+  out->clear();
+  std::string filtered;
+  for (unsigned char c : input) {
+    if (c == ' ' || c == '\n' || c == '\r' || c == '\t') continue;
+    filtered.push_back(static_cast<char>(c));
+  }
+  if (filtered.size() % 4 != 0) {
+    *error = "provider image data is not valid base64";
+    return false;
+  }
+  for (std::size_t i = 0; i < filtered.size(); i += 4) {
+    int values[4];
+    for (int j = 0; j < 4; ++j) {
+      const unsigned char c = static_cast<unsigned char>(filtered[i + j]);
+      values[j] = c < 128 ? kValues[c] : -1;
+      if (values[j] < 0 && !(c == '=' && j >= 2)) {
+        *error = "provider image data is not valid base64";
+        return false;
+      }
+    }
+    const unsigned int packed =
+        (static_cast<unsigned int>(values[0] < 0 ? 0 : values[0]) << 18) |
+        (static_cast<unsigned int>(values[1] < 0 ? 0 : values[1]) << 12) |
+        (static_cast<unsigned int>(values[2] < 0 ? 0 : values[2]) << 6) |
+        static_cast<unsigned int>(values[3] < 0 ? 0 : values[3]);
+    out->push_back(static_cast<char>((packed >> 16) & 0xff));
+    if (values[2] >= 0) out->push_back(static_cast<char>((packed >> 8) & 0xff));
+    if (values[3] >= 0) out->push_back(static_cast<char>(packed & 0xff));
+  }
+  return true;
+}
+
+bool write_generated_file(const MediaToolConfig& config, const std::string& path,
+                          const std::string& bytes, std::string* error) {
+  if (config.write_guard.empty()) {
+    *error = "image generation has no write root";
+    return false;
+  }
+  const std::string canonical = canonical_path(path);
+  if (canonical.empty() || !config.write_guard.allows(canonical)) {
+    *error = "path is outside the write roots";
+    return false;
+  }
+  if (looks_secret(canonical)) {
+    *error = "secret-looking file names are not allowed";
+    return false;
+  }
+  struct stat info {};
+  if (::lstat(canonical.c_str(), &info) == 0) {
+    if (S_ISLNK(info.st_mode)) {
+      *error = "refusing to replace a symbolic link";
+      return false;
+    }
+    if (!S_ISREG(info.st_mode)) {
+      *error = "target is not a regular file";
+      return false;
+    }
+  } else if (errno != ENOENT) {
+    *error = "cannot inspect the target path";
+    return false;
+  }
+  FILE* file = std::fopen(canonical.c_str(), "wb");
+  if (file == nullptr) {
+    *error = "cannot create the image file";
+    return false;
+  }
+  const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+  const bool closed = std::fclose(file) == 0;
+  if (!ok || !closed) {
+    *error = "cannot write the complete image file";
+    return false;
+  }
+  return true;
+}
+
 std::string field_text(const Json& content) {
   if (content.is_string()) return content.as_string();
   if (!content.is_array()) return std::string();
@@ -382,6 +468,188 @@ void register_media_tools(ToolRegistry& registry, const MediaToolConfig& config)
       Json out = Json::object();
       out["ok"] = true;
       out["text"] = text;
+      return out;
+    };
+    registry.add(std::move(tool));
+  }
+
+  {
+    Tool tool;
+    tool.name = "image_generate";
+    tool.description =
+        "Generate an image with an OpenAI-compatible images endpoint and write "
+        "one bounded PNG into the write roots. Needs network access. The target "
+        "path is checked by PathGuard; a returned URL is not fetched.";
+    tool.parameters = Json::object();
+    tool.parameters["type"] = "object";
+    Json properties = Json::object();
+    properties["prompt"] = Json::object();
+    properties["prompt"]["type"] = "string";
+    properties["prompt"]["description"] = "Image description (1..4000 bytes).";
+    properties["path"] = Json::object();
+    properties["path"]["type"] = "string";
+    properties["path"]["description"] = "Output file path inside the write roots.";
+    properties["size"] = Json::object();
+    properties["size"]["type"] = "string";
+    properties["size"]["description"] = "Optional size: 1024x1024, 1536x1024 or 1024x1536.";
+    properties["model"] = Json::object();
+    properties["model"]["type"] = "string";
+    properties["model"]["description"] = "Optional image model override.";
+    tool.parameters["properties"] = properties;
+    tool.parameters["required"] = Json::array();
+    tool.parameters["required"].push_back("prompt");
+    tool.parameters["required"].push_back("path");
+    tool.parameters["additionalProperties"] = false;
+    tool.timeout_ms = 240000;
+    tool.handler = [config](const Json& arguments) -> Json {
+      const std::string prompt = arguments["prompt"].as_string();
+      const std::string path = arguments["path"].as_string();
+      if (prompt.empty() || prompt.size() > 4000 || path.empty()) {
+        return media_error("image_generate",
+                           "prompt (1..4000 bytes) and path are required");
+      }
+      std::string error;
+      const std::string url = provider_url(config.base_url, "/images/generations");
+      std::string resolved_ip;
+      if (!authorize(config, url, &error, &resolved_ip)) {
+        return media_error("image_generate", error);
+      }
+      std::string key;
+      if (config.env) key = config.env(config.api_key_env);
+      if (key.empty()) {
+        return media_error("image_generate", "missing credential: environment variable " +
+                                                   config.api_key_env + " is unset");
+      }
+      std::string model = arguments["model"].as_string(config.image_model);
+      if (model.empty() || model.size() > 100) {
+        return media_error("image_generate", "model is invalid");
+      }
+      std::string size = arguments["size"].as_string("1024x1024");
+      if (size != "1024x1024" && size != "1536x1024" && size != "1024x1536" &&
+          size != "auto") {
+        return media_error("image_generate", "size must be 1024x1024, 1536x1024, 1024x1536 or auto");
+      }
+      Json body_value = Json::object();
+      body_value["model"] = model;
+      body_value["prompt"] = prompt;
+      body_value["size"] = size;
+      body_value["n"] = 1;
+      const HttpResponse response = post_json(
+          config, url, body_value.dump(), "application/json", resolved_ip, key,
+          &error);
+      if (!error.empty()) return media_error("image_generate", error);
+      Json parsed;
+      try {
+        parsed = Json::parse(response.body);
+      } catch (const JsonError& failure) {
+        return media_error("image_generate",
+                           std::string("provider returned invalid JSON: ") +
+                               failure.what());
+      }
+      const std::string encoded = parsed["data"][std::size_t{0}]["b64_json"].as_string();
+      if (encoded.empty()) {
+        return media_error("image_generate",
+                           "provider returned no base64 image; URL responses are not fetched");
+      }
+      std::string bytes;
+      if (!base64_decode(encoded, &bytes, &error)) {
+        return media_error("image_generate", error);
+      }
+      if (bytes.empty() || bytes.size() > config.max_generated_bytes) {
+        return media_error("image_generate", "generated image exceeds the size limit");
+      }
+      if (!write_generated_file(config, path, bytes, &error)) {
+        return media_error("image_generate", error);
+      }
+      Json out = Json::object();
+      out["ok"] = true;
+      out["path"] = canonical_path(path);
+      out["bytes"] = static_cast<long long>(bytes.size());
+      return out;
+    };
+    registry.add(std::move(tool));
+  }
+
+  {
+    Tool tool;
+    tool.name = "speech_generate";
+    tool.description =
+        "Generate speech audio with an OpenAI-compatible speech endpoint and "
+        "write one bounded audio file into the write roots. Needs network "
+        "access. This is the output counterpart to media_transcribe.";
+    tool.parameters = Json::object();
+    tool.parameters["type"] = "object";
+    Json properties = Json::object();
+    properties["text"] = Json::object();
+    properties["text"]["type"] = "string";
+    properties["text"]["description"] = "Text to speak (1..4000 bytes).";
+    properties["path"] = Json::object();
+    properties["path"]["type"] = "string";
+    properties["path"]["description"] = "Output audio path inside the write roots.";
+    properties["voice"] = Json::object();
+    properties["voice"]["type"] = "string";
+    properties["voice"]["description"] = "Optional provider voice name.";
+    properties["model"] = Json::object();
+    properties["model"]["type"] = "string";
+    properties["model"]["description"] = "Optional speech model override.";
+    properties["format"] = Json::object();
+    properties["format"]["type"] = "string";
+    properties["format"]["description"] = "Optional audio format: mp3, wav, opus or flac.";
+    tool.parameters["properties"] = properties;
+    tool.parameters["required"] = Json::array();
+    tool.parameters["required"].push_back("text");
+    tool.parameters["required"].push_back("path");
+    tool.parameters["additionalProperties"] = false;
+    tool.timeout_ms = 240000;
+    tool.handler = [config](const Json& arguments) -> Json {
+      const std::string text = arguments["text"].as_string();
+      const std::string path = arguments["path"].as_string();
+      if (text.empty() || text.size() > 4000 || path.empty()) {
+        return media_error("speech_generate",
+                           "text (1..4000 bytes) and path are required");
+      }
+      std::string error;
+      const std::string url = provider_url(config.base_url, "/audio/speech");
+      std::string resolved_ip;
+      if (!authorize(config, url, &error, &resolved_ip)) {
+        return media_error("speech_generate", error);
+      }
+      std::string key;
+      if (config.env) key = config.env(config.api_key_env);
+      if (key.empty()) {
+        return media_error("speech_generate", "missing credential: environment variable " +
+                                                   config.api_key_env + " is unset");
+      }
+      std::string model = arguments["model"].as_string(config.speech_model);
+      std::string voice = arguments["voice"].as_string(config.speech_voice);
+      std::string format = arguments["format"].as_string("mp3");
+      if (model.empty() || model.size() > 100 || voice.empty() ||
+          voice.size() > 100) {
+        return media_error("speech_generate", "model or voice is invalid");
+      }
+      if (format != "mp3" && format != "wav" && format != "opus" &&
+          format != "flac" && format != "aac") {
+        return media_error("speech_generate", "format must be mp3, wav, opus, flac or aac");
+      }
+      Json body_value = Json::object();
+      body_value["model"] = model;
+      body_value["input"] = text;
+      body_value["voice"] = voice;
+      body_value["response_format"] = format;
+      const HttpResponse response = post_json(
+          config, url, body_value.dump(), "application/json", resolved_ip, key,
+          &error);
+      if (!error.empty()) return media_error("speech_generate", error);
+      if (response.body.empty() || response.body.size() > config.max_speech_bytes) {
+        return media_error("speech_generate", "generated audio exceeds the size limit");
+      }
+      if (!write_generated_file(config, path, response.body, &error)) {
+        return media_error("speech_generate", error);
+      }
+      Json out = Json::object();
+      out["ok"] = true;
+      out["path"] = canonical_path(path);
+      out["bytes"] = static_cast<long long>(response.body.size());
       return out;
     };
     registry.add(std::move(tool));

@@ -77,6 +77,26 @@ int main() {
   assert(overridden.block.find("OVERRIDE RULE") != std::string::npos);
   assert(overridden.block.find("AGENT RULE") == std::string::npos);
 
+  // The Codex/Claude Code layout: a root file imports another file, and a
+  // nested directory adds its own instructions. The chain is root -> cwd and
+  // imported files are deduplicated even when an import cycles back.
+  const fs::path chain = root / "chain";
+  fs::create_directories(chain / "sub", error);
+  assert(!error);
+  write_text(chain / "AGENTS.md", "ROOT CHAIN\n@shared.md\n@AGENTS.md\n");
+  write_text(chain / "shared.md", "IMPORTED CHAIN\n");
+  write_text(chain / "sub" / "CLAUDE.md", "NESTED CHAIN\n");
+  const ps5h::PathGuard chain_guard =
+      ps5h::PathGuard::from_roots({chain.string()}, &guard_error);
+  assert(!chain_guard.empty());
+  const ps5h::ContextLoad nested = ps5h::load_context_chain(
+      chain.string(), (chain / "sub").string(), chain_guard);
+  assert(nested.files.size() == 3);
+  assert(nested.block.find("ROOT CHAIN") != std::string::npos);
+  assert(nested.block.find("IMPORTED CHAIN") != std::string::npos);
+  assert(nested.block.find("NESTED CHAIN") != std::string::npos);
+  assert(nested.block.find("ROOT CHAIN") < nested.block.find("NESTED CHAIN"));
+
   fs::remove_all(root, error);
   fs::remove(outside, error);
   return 0;

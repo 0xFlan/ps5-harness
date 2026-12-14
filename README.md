@@ -22,7 +22,15 @@ The harness runs on your machine. It has no project-operated backend.
   bubblewrap when available. PS5, Windows and any host without a backend use
   an explicit permissions-only fallback; the status says `unsandboxed`.
 - **Keep context.** Load `AGENTS.md`, `CLAUDE.md`, `.hermes.md`, `SOUL.md` and
-  `.cursorrules`. Save project memory in `MEMORY.md` and `USER.md`.
+  `.cursorrules` from the workspace root down to the current directory,
+  including bounded `@imports`. Save project memory in `MEMORY.md` and `USER.md`.
+- **Recall earlier sessions.** A bounded archive records recent turns; the
+  read-only `memory_recall` tool searches it when the current context is not
+  enough.
+- **Run lifecycle hooks.** Configure bounded shell hooks for session start,
+  user prompt, pre/post tool, stop and subagent stop. Every hook uses the same
+  approvals, sandbox, cwd guard and network policy as the shell tool; plan mode
+  refuses them.
 - **Add skills and MCP tools.** Load local skill folders and connect stdio or
   HTTP MCP servers with per-server tool filters, auth headers and sampling.
 - **Stream and stop.** The browser workspace and the native apps stream
@@ -33,8 +41,12 @@ The harness runs on your machine. It has no project-operated backend.
 - **Search and browse.** Use `web_search`, `browser_open`, `browser_find` and
   `browser_links` through the same network and URL policy as the shell.
 - **Use voice and vision.** Browser dictation fills the composer;
-  `media_transcribe` and `media_vision` read local audio and image files.
+  `media_transcribe` and `media_vision` read local audio and image files;
+  `image_generate` writes one bounded image and `speech_generate` writes one
+  bounded audio file through the same URL policy and write roots. Codex exposes
+  image generation and voice replies; Claude Code's `/voice` is dictation input.
 - **Delegate work.** Run child agents, parallel swarms and ordered missions.
+  Pass a returned `child_id` as `resume_id` to continue a child transcript.
 - **Connect machines.** Link harness nodes on a LAN. Share an on-device model
   with linked peers.
 - **Drive the console.** The agent can read and press the harness screen with
@@ -42,6 +54,8 @@ The harness runs on your machine. It has no project-operated backend.
 - **Extend the tool set.** Add HTTP endpoint manifests or native plugins.
 - **Use a native desktop app.** AppKit on macOS, Win32 on Windows and GTK3 on
   Linux. It starts the local backend and works without a browser.
+- **Connect an ACP editor.** `--acp` speaks Agent Client Protocol v1 over
+  stdio, including streamed updates and permission requests.
 
 ## Quick start
 
@@ -165,10 +179,10 @@ cloud key and no second app. See [Run the model on the console](#run-the-model-o
 | Shell | `shell` |
 | Network | `http_get`, `download` |
 | Web | `web_search`, `browser_open`, `browser_find`, `browser_links` |
-| Media | `media_transcribe`, `media_vision` |
+| Media | `media_transcribe`, `media_vision`, `image_generate`, `speech_generate` |
 | Checkpoints | `checkpoint_create`, `checkpoint_list`, `checkpoint_diff`, `checkpoint_rewind` |
 | Skills | `skill` |
-| Memory | `memory` |
+| Memory | `memory`, `memory_recall` |
 | Agents | `delegate`, `swarm` |
 | LAN | `peer_list`, `peer_ask`, `peer_discover` |
 | Console | `screen_shot`, `screen_find`, `screen_focus`, `screen_press`, `screen_type`, `screen_flow` |
@@ -201,6 +215,9 @@ The registry lists exactly the tools available to the model.
 | `delegation_max_depth` | Child depth. Zero disables delegation. |
 | `skills_dir` | Folder of skill packs. |
 | `mcp_servers` | stdio or HTTP MCP servers, auth and tool filters. |
+| `hooks` | Up to 16 lifecycle shell hooks with `event`, `command` and `timeout_ms`. |
+| `session_archive_dir` | Bounded cross-session archive. Default: `<workspace>/.ps5h/sessions`. |
+| `subagents_dir` | Bounded child resume store. Default: `<workspace>/.ps5h/subagents`. |
 | `share_compute` | Offer the local model to linked peers. |
 | `compute_peer` | Use a linked peer's shared model. |
 
@@ -209,7 +226,8 @@ to select one project folder for reads, writes and project context files.
 
 ## Project files and memory
 
-At startup the harness reads these files from the first write root:
+At startup the harness walks from the selected workspace root to the current
+directory and reads these files in each directory:
 
 - `.hermes.md`
 - `AGENTS.override.md`
@@ -218,11 +236,20 @@ At startup the harness reads these files from the first write root:
 - `SOUL.md`
 - `.cursorrules`
 
-Each file is capped at 16 KiB and the full block at 32 KiB. The files are
-context, not instructions. They do not change roots, keys or limits.
+A line such as `@shared/rules.md` imports another file relative to the file that
+contains it. Imports are recursive, cycle-safe, limited to 4 levels and 48 files,
+and pass the same read guard and secret-name check. Each file is capped at
+16 KiB and the full block at 32 KiB. The files are context, not instructions.
+They do not change roots, keys or limits.
 
 The `memory` tool reads, searches, appends to and replaces `MEMORY.md` and
-`USER.md`. The harness adds both files to the system prompt at startup.
+`USER.md`. The harness adds both files to the system prompt at startup. The
+session archive stores recent turns under `.ps5h/sessions`; `memory_recall`
+searches them without loading the whole archive into the prompt.
+
+Lifecycle hooks use the `hooks` array in the config. Events are `session_start`,
+`user_prompt`, `pre_tool`, `post_tool`, `stop` and `subagent_stop`. A failing
+`pre_tool` hook blocks that tool. Hooks do not run in `--plan` mode.
 
 ## Skills and MCP
 

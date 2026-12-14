@@ -19,19 +19,26 @@ struct MediaToolConfig {
   EnvFn env;
   UrlPolicy policy;
   PathGuard read_guard;
+  PathGuard write_guard;
   std::function<bool()> network_allowed;
   std::string base_url = "https://api.openai.com/v1";
   std::string vision_model = "gpt-4o-mini";
   std::string transcription_model = "whisper-1";
+  std::string image_model = "gpt-image-2";
+  std::string speech_model = "gpt-4o-mini-tts";
+  std::string speech_voice = "alloy";
   std::string api_key_env = "PS5H_API_KEY";
   std::size_t max_audio_bytes = 25u * 1024u * 1024u;
   std::size_t max_image_bytes = 20u * 1024u * 1024u;
-  std::size_t max_response_bytes = 2u * 1024u * 1024u;
+  std::size_t max_response_bytes = 24u * 1024u * 1024u;
+  std::size_t max_generated_bytes = 16u * 1024u * 1024u;
+  std::size_t max_speech_bytes = 16u * 1024u * 1024u;
 };
 
-// Adds media_transcribe and media_vision. The tools are read-only. They are
-// network tools, so the permission layer must allow network before the request
-// is built or the provider key is read.
+// Adds media_transcribe, media_vision, image_generate and speech_generate. The
+// input tools are read-only; the generators write one bounded file under
+// write_guard. They are network tools, so the permission layer must allow
+// network before the request is built or the provider key is read.
 void register_media_tools(ToolRegistry& registry, const MediaToolConfig& config);
 
 }  // namespace ps5h

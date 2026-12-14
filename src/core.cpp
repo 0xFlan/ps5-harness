@@ -72,7 +72,9 @@ bool is_mutating_tool(const std::string& name) {
          name == "peer_ask" || name == "memory" ||
          name == "save_mount" || name == "save_patch" ||
          name == "save_unmount" || name == "checkpoint_create" ||
-         name == "checkpoint_rewind";
+         name == "checkpoint_rewind" || name == "session_archive" ||
+         name == "subagent_resume" || name == "image_generate" ||
+         name == "speech_generate";
 }
 
 bool is_mcp_tool_name(const std::string& name) {
