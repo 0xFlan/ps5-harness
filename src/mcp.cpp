@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
@@ -38,6 +39,8 @@ constexpr std::size_t kMaxTools = 200;
 constexpr std::size_t kMaxName = 32;
 constexpr std::size_t kMaxArgs = 64;
 constexpr std::size_t kMaxEnv = 32;
+constexpr std::size_t kMaxScopedTools = 200;
+constexpr std::size_t kMaxToolNameFilter = 128;
 
 bool valid_name(const std::string& name) {
   if (name.empty() || name.size() > kMaxName) return false;
@@ -236,6 +239,31 @@ bool mcp_configs_from_json(const Json& value, std::vector<McpServerConfig>* out,
           return false;
         }
         config.env[item.first] = item.second.as_string();
+      }
+    }
+    for (const char* key : {"allowed_tools", "denied_tools"}) {
+      const Json& list = entry[key];
+      if (!list.is_array()) continue;
+      if (list.items().size() > kMaxScopedTools) {
+        if (error != nullptr) {
+          *error = "MCP server '" + config.name + "' has too many " + key;
+        }
+        return false;
+      }
+      std::vector<std::string>* target =
+          std::strcmp(key, "allowed_tools") == 0 ? &config.allowed_tools
+                                                 : &config.denied_tools;
+      for (const Json& item : list.items()) {
+        if (!item.is_string() || item.as_string().empty() ||
+            item.as_string().size() > kMaxToolNameFilter) {
+          if (error != nullptr) {
+            *error = std::string("MCP server '") + config.name + "' " + key +
+                     " entries must be 1.." +
+                     std::to_string(kMaxToolNameFilter) + " bytes";
+          }
+          return false;
+        }
+        target->push_back(item.as_string());
       }
     }
     if (entry["startup_timeout_ms"].is_number()) {
@@ -617,6 +645,17 @@ bool McpClient::start(std::string* error) {
         McpTool tool;
         tool.name = item["name"].as_string();
         if (tool.name.empty()) continue;
+        // Filters use the server's original tool name, before the namespaced
+        // mcp_<server>_<tool> wrapper. Deny wins over allow.
+        if (std::find(config_.denied_tools.begin(), config_.denied_tools.end(),
+                      tool.name) != config_.denied_tools.end()) {
+          continue;
+        }
+        if (!config_.allowed_tools.empty() &&
+            std::find(config_.allowed_tools.begin(), config_.allowed_tools.end(),
+                      tool.name) == config_.allowed_tools.end()) {
+          continue;
+        }
         tool.description = item["description"].as_string();
         if (item["inputSchema"].is_object()) {
           tool.input_schema = item["inputSchema"];

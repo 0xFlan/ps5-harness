@@ -189,6 +189,7 @@ Json Delegator::run(const std::string& profile_name, const std::string& task,
 
   Agent child(child_model, config_.http, *child_tools, config_.env, config_.log,
               child_say, config_.policy, config_.secrets, config_.budget);
+  child.set_permissions(config_.permissions);
   AgentOptions child_options;
   child_options.max_steps = requested_steps;
   child_options.system_prompt = child_prompt;

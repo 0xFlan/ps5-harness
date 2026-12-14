@@ -1,0 +1,114 @@
+# PS5 workspace UI
+
+These are real Chromium renders of the page the PS5 browser opens, at
+1920x1080. Chromium reported a simulated DualSense controller so the input pill
+and the controller hint are visible. No physical PS5 was used for the images.
+The page itself is the same one the console serves.
+
+![Console workspace](screenshots/ps5-home.png)
+
+![Tools panel](screenshots/ps5-tools.png)
+
+![Composer model picker](screenshots/ps5-model-menu.png)
+
+![Composer effort picker](screenshots/ps5-effort-menu.png)
+
+![White composer focus](screenshots/ps5-input-focus.png)
+
+![Model panel](screenshots/ps5-model.png)
+
+![Model fields and apply control](screenshots/ps5-model-actions.png)
+
+![Input help](screenshots/ps5-input-help.png)
+
+![Workspace-write sandbox with smart approvals](screenshots/ps5-access.png)
+
+## Access control
+
+The top bar shows the active sandbox and approval policy, for example
+**Workspace write · Smart**. The same values come from `sandbox` and
+`approvals` in the config, the `PS5H_SANDBOX` and `PS5H_APPROVALS` environment
+variables, or the `--sandbox` and `--approvals` flags.
+
+When a tool needs an approval, the page shows a modal with the tool, the
+command or summary, an **Approve once** button and a **Deny** button. Escape
+denies. If the modal is not answered before the timeout, the waiting tool gets
+an error and does not run. The page polls `/api/state` for the pending request
+and resolves it through `/api/approval`.
+
+## Controller map
+
+The browser reads the controller connected to the device that runs the page.
+The console driver uses the same button meanings for `screen_press`.
+
+| Button | Action |
+|---|---|
+| D-pad or left stick | Move focus |
+| Cross | Activate the focused control; a focused field opens the keyboard |
+| Circle | Close a picker, the keyboard or help; otherwise release focus |
+| Square | Open the on-screen keyboard; backspace while it is open |
+| Triangle | Focus the message composer |
+| L1 / R1 | Show Activity / Tools |
+| L2 / R2 | Scroll the transcript |
+| Options | Toggle the on-screen keyboard |
+| Create | Open input help |
+| Composer pickers | D-pad moves through model or effort rows; Cross selects |
+| Touchpad or R3 | Click the virtual pointer |
+| L3 | Show or hide the virtual pointer |
+
+## Layout decisions
+
+- The bottom composer has a **Model** picker and an **Effort** picker. The old
+  question-mark button is gone. Help is still on the top input pill and on the
+  Create button.
+- **Effort** is a reply budget, not a hidden reasoning field. Auto uses the
+  provider default. Light, Standard, Deep and Max set 1,024, 4,096, 8,192 and
+  16,384 reply tokens. The menu says **Reply budget** so the label matches the
+  real request.
+- The model picker lists the current model and the cloud presets. A choice on
+  the same endpoint sends only the model ID. A choice on another endpoint also
+  sends its base URL and key-source name. On-console GGUF choices stay in the
+  full Model panel because they need a path and a port.
+- A picker opens above the composer, puts focus on the active row, and closes on
+  Escape, Circle or an outside click. The model picker has **All model
+  settings**, which opens the full Model panel.
+- The composer focus border is white. The old green focus and selected state are
+  removed. Keyboard and microphone glyphs use flex centering in equal circular
+  buttons.
+- Panel titles use the larger PS5 settings size. Model fields use hairlines and
+  a white primary Apply button. Session counters have their own section label.
+- The inspector tabs stay on one line at 1080p. A wrapped Home tab made the
+  controller path longer.
+- A connected controller shows its name in the top bar and a short button hint
+  in the composer. The hint is hidden on narrow screens.
+- Focusable controls get a visible 2 px ring when a controller is connected.
+  Navigation buttons are at least 44 px tall in controller mode.
+- The page embeds Hind Light, Regular and Medium (SIL Open Font License 1.1)
+  as WOFF2 data URIs under the family `PS5 UI`. Every face tries the console's
+  Sony SST first. SST is proprietary and is not distributed. The page makes no
+  font request.
+- The content security policy allows `data:` for fonts only
+  (`font-src 'self' data:`). Scripts and connections stay on `'self'`.
+
+## What is checked
+
+- One 1920x1080 Chromium pass with a simulated DualSense: D-pad moved focus,
+  R1 opened Tools, Triangle focused the composer, Square opened the keyboard,
+  Circle closed it, and L1 returned to Activity.
+- A second 1920x1080 Chromium pass checked the new controls: the model picker
+  listed 14 choices, opened the active row, showed its footer, and returned
+  focus to its trigger after Escape. The effort picker listed five budgets.
+  Choosing Deep wrote `max_tokens: 8192`; choosing Standard wrote `4096`.
+- The composer focus border computed as `rgb(255, 255, 255)`, not green.
+- Passes at 1280x720 and 390x844 CSS showed no horizontal overflow. The 1280
+  pass kept all inspector tabs on one row.
+- The same passes found no failed resource requests.
+- `make test` and the PS5 cross build are the regression checks for the page
+  source and the package.
+- The access-control pass loaded the page with `workspace-write` and `smart`,
+  checked the status pill, and checked that the approval modal starts hidden.
+  The modal has not been clicked by a person in a live pending approval.
+
+The save tools are registered only in the PS5 build, so they appear in the
+Tools panel on the console and not in a host screenshot. See
+[`PS5-SAVES.md`](PS5-SAVES.md).

@@ -22,6 +22,8 @@ struct App {
   std::atomic<bool> chat_busy{false};
   bool route_active = false;
   std::string model_name;
+  std::string approval_id;
+  bool approval_busy = false;
 
   GtkWidget* window = nullptr;
   GtkWidget* status = nullptr;
@@ -154,14 +156,61 @@ void clear_children(GtkWidget* container) {
   g_list_free(children);
 }
 
+void maybe_prompt_approval(App* app, const Json& state) {
+  const Json& pending = state["approval"];
+  if (!pending.is_object()) {
+    app->approval_id.clear();
+    return;
+  }
+  const std::string id = text(pending, "id");
+  if (id.empty() || app->approval_busy || id == app->approval_id) return;
+  app->approval_id = id;
+  app->approval_busy = true;
+  std::string summary = text(pending, "summary", "The agent needs approval.");
+  const std::string command = text(pending, "command");
+  if (!command.empty()) summary += "\n\n" + command;
+  summary += "\n\nIf you do not answer before the timeout, the action is denied.";
+  GtkWidget* dialog = gtk_message_dialog_new(
+      GTK_WINDOW(app->window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING,
+      GTK_BUTTONS_NONE, "%s", "Approve this action?");
+  gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s",
+                                            summary.c_str());
+  gtk_dialog_add_button(GTK_DIALOG(dialog), "Deny", GTK_RESPONSE_NO);
+  gtk_dialog_add_button(GTK_DIALOG(dialog), "Approve once", GTK_RESPONSE_YES);
+  const int response = gtk_dialog_run(GTK_DIALOG(dialog));
+  gtk_widget_destroy(dialog);
+  app->approval_busy = false;
+  const bool approved = response == GTK_RESPONSE_YES;
+  std::thread([app, id, approved]() {
+    Json body = Json::object();
+    body["id"] = id;
+    body["approved"] = approved;
+    std::string error;
+    app->client->post("/api/approval", body, &error, 15);
+    auto* result = new std::pair<App*, std::string>(
+        app, error.empty() ? (approved ? "Action approved" : "Action denied")
+                           : "Approval failed: " + error);
+    g_idle_add(+[](gpointer raw) -> gboolean {
+      auto* value = static_cast<std::pair<App*, std::string>*>(raw);
+      set_status(value->first, value->second,
+                 value->second.rfind("Approval failed", 0) == 0);
+      delete value;
+      return G_SOURCE_REMOVE;
+    }, result);
+  }).detach();
+}
+
 void apply_state(App* app, const Json& state, const Json& peers,
                  const Json& compute, const Json& model, const Json& history,
                  const std::string& error) {
   if (state.is_object()) {
     app->model_name = text(state, "model", "no model");
-    const std::string mode = text(state, "mode", "full");
+    const std::string sandbox = text(state["sandbox"], "label",
+                                     text(state, "mode", "full"));
+    const std::string policy = text(state["sandbox"], "approval_policy", "never");
     set_status(app, std::string("Connected to workspace  ·  ") +
-                        app->model_name + "  ·  " + mode);
+                        app->model_name + "  ·  " + sandbox +
+                        " · approvals " + policy);
     std::vector<std::string> events;
     for (const Json& event : state["events"].items()) {
       if (event.is_string()) events.push_back(event.as_string());
@@ -297,6 +346,7 @@ void apply_state(App* app, const Json& state, const Json& peers,
   }
   if (history.is_object()) render_transcript(app, history);
   gtk_widget_show_all(app->peers_box);
+  maybe_prompt_approval(app, state);
 }
 
 void start_poll(App* app);

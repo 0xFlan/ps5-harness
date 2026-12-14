@@ -1,9 +1,14 @@
 #include "ps5h/web_ui.h"
 
+#include <string>
+
+#include "ps5h/web_fonts.h"
+
 namespace ps5h {
 
 const char* web_ui_html() {
-  return R"PS5HUI(<!doctype html>
+  static const std::string page = [] {
+    std::string html = R"PS5HUI(<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -121,6 +126,15 @@ h1{font-size:16px;margin:4px 0 0;font-weight:600}
 .composer textarea::placeholder{color:#637a98}
 .composer-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 4px 0}
 .composer-hint{font-size:10px;color:var(--dim)}
+.composer-hint .pad-hint{display:none}
+body.has-pad .composer-hint .key-hint{display:none}
+body.has-pad .composer-hint .pad-hint{display:inline}
+body.has-pad .nav button{min-height:44px}
+body.has-pad .tabs button{min-height:40px}
+body.has-pad .chip{min-height:44px}
+body.has-pad button:focus,body.has-pad a:focus,body.has-pad input:focus,
+body.has-pad textarea:focus,body.has-pad select:focus{
+  outline:2px solid #8ec5ff;outline-offset:3px}
 .send{border:1px solid #3f8fe8;background:linear-gradient(180deg,#2f8cff,#1d67c5);border-radius:9px;
   padding:7px 13px;font-size:12px;font-weight:700;color:white;box-shadow:0 5px 15px #0c4b9c55}
 .send:disabled{opacity:.45;cursor:default}
@@ -163,8 +177,6 @@ h1{font-size:16px;margin:4px 0 0;font-weight:600}
   transform:translateY(8px);transition:.2s;pointer-events:none;z-index:30}
 #toast.show{opacity:1;transform:none}
 button.pill{font:inherit;cursor:pointer}
-.input-pill{border-color:#2b5c8e;color:#a9d2ff;background:#0b1a2c}
-.input-pill.on{border-color:#42d392;color:#b8ffe0;background:#0b241e}
 .composer-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .icon-btn{border:1px solid #27476d;background:#0b1727;color:#c4dcf8;border-radius:8px;
   min-width:32px;height:30px;padding:0 8px;font-size:13px}
@@ -243,18 +255,10 @@ button.pill{font:inherit;cursor:pointer}
    monochrome, transparent lists divided by hairlines, and the signature
    thin rounded-outline focus box (never a filled accent pill).
    ========================================================================== */
-/* Genuine PlayStation system typeface (SST). On a real PS5 "SST" already
-   resolves to the installed system font. For the browser preview / other
-   devices, drop LICENSED SST web fonts at /fonts/ and these faces pick them
-   up automatically; when absent the browser silently falls back to the
-   closest humanist sans in --ps-font. SST is Sony/Monotype proprietary and
-   is intentionally NOT bundled here. */
-@font-face{font-family:"SST";font-weight:300;font-style:normal;font-display:swap;
-  src:local("Sony SST Light"),local("SST Light"),url("/fonts/SST-Light.woff2") format("woff2")}
-@font-face{font-family:"SST";font-weight:400;font-style:normal;font-display:swap;
-  src:local("Sony SST"),local("SST Roman"),local("SST"),url("/fonts/SST-Roman.woff2") format("woff2")}
-@font-face{font-family:"SST";font-weight:500;font-style:normal;font-display:swap;
-  src:local("Sony SST Medium"),local("SST Medium"),url("/fonts/SST-Medium.woff2") format("woff2")}
+/* PS5 UI faces: each weight uses the console's Sony SST when the device exposes
+   it, then the embedded Hind fallback (SIL OFL 1.1). SST is proprietary and is
+   not distributed. The marker is replaced at startup by web_font_faces(). */
+/*__PS5H_FONTS__*/
 :root{
   --ps-ink:#f3f5f8;          /* primary label            */
   --ps-ink-2:#c7ccd6;        /* value / body             */
@@ -265,7 +269,7 @@ button.pill{font:inherit;cursor:pointer}
   --ps-focus-line:rgba(255,255,255,.62);
   --ps-focus-fill:rgba(255,255,255,.045);
   --ps-r:9px;                /* focus-box radius         */
-  --ps-font:"Sony SST","SST","SST Light","PlayStation","SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI",Frutiger,"Frutiger Neue","Helvetica Neue",Arial,sans-serif;
+  --ps-font:"PS5 UI","Sony SST","SST","Helvetica Neue",Helvetica,Arial,sans-serif;
 }
 
 /* ---- Backdrop: deep neutral black + top-centre stage spotlight + floor --- */
@@ -351,7 +355,7 @@ body::before{
 }
 .topbar-head{display:flex;align-items:center;gap:14px;min-width:0}
 .crumb{display:none}
-h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f6f9}
+h1{font-size:28px;font-weight:300;letter-spacing:.01em;margin-top:5px;color:#f4f6f9}
 .status{gap:17px;font-size:12px;flex-wrap:wrap;justify-content:flex-end;max-width:54%;align-items:center}
 .pill{
   border:0;background:transparent;border-radius:0;padding:0;
@@ -360,7 +364,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 .pill.full{color:var(--ps-ink-3)}
 .input-pill{color:var(--ps-ink-4)}
 .input-pill:hover{color:#fff}
-.input-pill.on{color:#9fd9b8}
+.input-pill.on{color:#fff}
 .clock{font-size:16px;color:var(--ps-ink-2);font-weight:300;letter-spacing:.03em;font-variant-numeric:tabular-nums}
 .ctx{width:72px;height:3px;background:rgba(255,255,255,.14);border-radius:99px;overflow:hidden}
 .ctx i{background:linear-gradient(90deg,rgba(255,255,255,.55),#fff);box-shadow:none}
@@ -375,7 +379,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 .hero-status{display:none}
 .hero-system{display:none}
 .hero-mark{display:none}
-.hero h2{font-size:clamp(40px,5vw,62px);font-weight:150;letter-spacing:.012em;margin:0 0 16px;color:#f6f7fa;text-align:left;line-height:1.04}
+.hero h2{font-size:clamp(40px,5vw,62px);font-weight:300;letter-spacing:.012em;margin:0 0 16px;color:#f6f7fa;text-align:left;line-height:1.04}
 .hero p{font-size:17px;line-height:1.65;color:var(--ps-ink-3);max-width:680px;margin:0;text-align:left;font-weight:300}
 
 /* Prompt shortcuts rendered as PS5 setting rows (label + description + chevron). */
@@ -427,14 +431,78 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 .composer textarea::placeholder{color:var(--ps-ink-4)}
 .composer-row{display:flex;align-items:center;flex:0 0 auto;width:auto;gap:4px;padding:0 0 2px;margin:0}
 .composer-hint{display:none}
+body.has-pad .composer-hint{display:block;color:var(--ps-ink-4);font-size:10.5px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* Keep every inspector tab on one line at 1080p. A wrapped tab row pushed the
+   Home tab onto a second line and made the controller path longer. */
+body:not(.desktop) .tabs{flex-wrap:nowrap}
+body:not(.desktop) .tabs button{padding:7px 7px;font-size:10.5px;letter-spacing:.04em}
+@media (max-width:900px){body.has-pad .composer-hint{display:none}}
 .composer-tools{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+/* PS5-style quick pickers. The menu is a floating settings list, not a card
+   with a second theme. */
+.menu-wrap{position:relative;display:inline-flex;align-items:center}
+.quick-btn{
+  display:inline-flex;align-items:center;gap:7px;height:38px;max-width:190px;padding:0 12px;
+  border:1px solid var(--ps-hair);border-radius:999px;background:transparent;
+  color:var(--ps-ink-2);font:400 12px/1 var(--ps-font);letter-spacing:.01em;
+  white-space:nowrap;transition:border-color .14s,color .14s,background .14s;
+}
+.quick-btn:hover,.quick-btn[aria-expanded="true"]{
+  border-color:var(--ps-focus-line);color:#fff;background:var(--ps-focus-fill);
+}
+.quick-btn .quick-label{font-size:9.5px;letter-spacing:.11em;text-transform:uppercase;color:var(--ps-ink-4)}
+.quick-btn .quick-value{max-width:122px;overflow:hidden;text-overflow:ellipsis}
+.quick-btn .chev{width:10px;height:10px;flex:none;opacity:.55;transition:transform .14s}
+.quick-btn[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.quick-menu{
+  position:absolute;right:0;bottom:calc(100% + 12px);z-index:40;width:320px;
+  display:flex;flex-direction:column;max-height:min(430px,64vh);overflow:hidden;padding:8px;
+  border:1px solid rgba(255,255,255,.16);border-radius:16px;
+  background:rgba(18,20,24,.97);
+  box-shadow:0 24px 70px rgba(0,0,0,.72),inset 0 1px 0 rgba(255,255,255,.06);
+  backdrop-filter:blur(24px);
+}
+.quick-menu.hidden{display:none}
+#effort-menu{width:262px}
+.quick-menu-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;
+  padding:8px 12px 10px;border-bottom:1px solid var(--ps-hair);
+  color:var(--ps-ink-4);font-size:10px;letter-spacing:.13em;text-transform:uppercase;
+}
+#model-menu-list,#effort-menu-list{min-height:0;overflow:auto;overscroll-behavior:contain}
+.quick-menu-head span:last-child{color:var(--ps-ink-4);letter-spacing:.02em;text-transform:none;font-size:10.5px}
+.quick-item{
+  display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:9px 12px;
+  border:1px solid transparent;border-radius:10px;background:transparent;
+  color:var(--ps-ink);text-align:left;font:300 13.5px/1.35 var(--ps-font);
+  transition:background .14s,border-color .14s;
+}
+.quick-item:hover,.quick-item:focus-visible{
+  background:var(--ps-focus-fill);border-color:var(--ps-focus-line);outline:none;
+}
+.quick-item .quick-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quick-item small{display:block;margin-top:3px;color:var(--ps-ink-4);font-size:11px;font-weight:300}
+.quick-item .quick-check{margin-left:auto;flex:none;color:#fff;opacity:0;font-size:14px}
+.quick-item.active .quick-check{opacity:1}
+.quick-footer{
+  display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;flex:none;
+  margin-top:4px;padding:10px 12px 8px;border:0;border-top:1px solid var(--ps-hair);border-radius:0;
+  background:transparent;color:var(--ps-ink-2);text-align:left;font:300 13px/1.35 var(--ps-font);
+}
+.quick-footer::after{content:"›";color:var(--ps-ink-4);font-size:18px}
+.quick-footer:hover,.quick-footer:focus-visible{
+  background:var(--ps-focus-fill);border-color:var(--ps-focus-line);outline:none;color:#fff;
+}
+.quick-empty{padding:16px 12px;color:var(--ps-ink-4);font-size:12px;font-weight:300;line-height:1.5}
 .icon-btn{
+  display:inline-flex;align-items:center;justify-content:center;
   width:38px;height:38px;min-width:38px;border-radius:50%;padding:0;font-size:15px;
   border:1px solid var(--ps-hair);background:transparent;color:var(--ps-ink-2);
-  transition:border-color .14s,color .14s,background .14s;
+  line-height:1;transition:border-color .14s,color .14s,background .14s;
 }
 .icon-btn:hover,.icon-btn:focus-visible{border-color:var(--ps-focus-line);color:#fff;background:var(--ps-focus-fill)}
-.icon-btn svg{width:17px;height:17px;display:block}
+.icon-btn svg{width:18px;height:18px;display:block;margin:0;flex:none}
 .icon-btn.listening{border-color:#ff9f6b;color:#ffddcb;background:rgba(60,28,16,.5);animation:micPulse 1.1s ease-in-out infinite}
 .mic-status{position:absolute;left:0;bottom:calc(100% + 6px);max-width:calc(100% - 90px);padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid var(--ps-hair);font-size:10.5px;color:var(--ps-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .mic-status:empty{display:none}
@@ -453,7 +521,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 .tabs button:hover{color:var(--ps-ink-2)}
 .tabs button.active{color:#fff;border-color:#fff}
 .panel{padding:22px 24px 12px}
-.panel h3{font-size:12px;letter-spacing:.02em;color:var(--ps-ink-4);font-weight:300;margin-bottom:16px;text-transform:none}
+.panel h3{font-size:24px;letter-spacing:.01em;color:#f3f5f8;font-weight:300;margin:4px 0 18px;text-transform:none}
 .activity{gap:0}
 .event{border-left:1px solid var(--ps-hair);color:var(--ps-ink-3);font-size:13px;line-height:1.6;padding:7px 0 7px 13px;font-weight:300;font-family:var(--ps-font)}
 .event:last-child{border-color:#fff;color:var(--ps-ink)}
@@ -485,17 +553,17 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 }
 .model-form{gap:0}
 .model-field{
-  display:block;padding:14px 0;border-bottom:1px solid var(--ps-hair);
+  display:block;padding:15px 0;border-bottom:1px solid var(--ps-hair);
   font-size:11px;letter-spacing:.04em;color:var(--ps-ink-4);font-weight:300;
 }
 .model-field input,.model-field select{
-  width:100%;margin-top:8px;padding:10px 12px;border:1px solid var(--ps-hair);
-  border-radius:var(--ps-r);background:rgba(255,255,255,.035);color:var(--ps-ink);
-  font:300 13px/1.4 var(--ps-font);outline:0;transition:border-color .14s,background .14s;
+  width:100%;margin-top:6px;padding:9px 2px;border:0;border-bottom:1px solid var(--ps-hair);
+  border-radius:0;background:transparent;color:var(--ps-ink);
+  font:300 14px/1.4 var(--ps-font);outline:0;transition:border-color .14s,background .14s;
 }
 .model-field input::placeholder{color:var(--ps-ink-4)}
 .model-field input:focus,.model-field select:focus{
-  border-color:var(--ps-focus-line);background:var(--ps-focus-fill);
+  border-color:#fff;background:transparent;
 }
 .model-field.model-toggle{display:flex;align-items:center;gap:10px;padding:14px 0;color:var(--ps-ink-2)}
 .model-field.model-toggle input{width:auto;margin:0}
@@ -503,9 +571,9 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 .model-grid{gap:10px}
 .model-actions{margin-top:18px}
 .model-apply{
-  width:100%;min-height:46px;border:1px solid var(--ps-hair);border-radius:999px;
-  background:transparent;color:var(--ps-ink);font-size:14px;font-weight:400;
-  letter-spacing:.01em;transition:background .14s,border-color .14s,transform .12s;
+  width:100%;min-height:46px;border:0;border-radius:999px;
+  background:linear-gradient(180deg,#f4f5f7,#d4d7dd);color:#16181d;font-size:14px;font-weight:500;
+  letter-spacing:.01em;transition:filter .14s,transform .12s;
 }
 .model-apply:hover{border-color:var(--ps-focus-line);background:var(--ps-focus-fill)}
 .model-apply:active{transform:translateY(1px)}
@@ -513,6 +581,17 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 .model-error{color:#ff9aa8;font-size:11px}
 .model-note{color:var(--ps-ink-4);font-size:12px;line-height:1.6;font-weight:300;margin:14px 0 0}
 .stats{border-color:var(--ps-hair);padding:18px 24px 20px;background:transparent}
+.stats-label{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--ps-ink-4);margin:0 0 6px;font-weight:300}
+.compute-card{border:0;border-bottom:1px solid var(--ps-hair);border-radius:0;padding:14px 0;margin-bottom:0;background:transparent}
+@media (max-width:900px){
+  #model-menu{left:0;right:auto;width:min(320px,calc(100vw - 32px))}
+  #effort-menu{right:0;left:auto;width:min(262px,calc(100vw - 32px))}
+}
+@media (max-width:540px){
+  .quick-btn{max-width:124px;padding:0 10px}
+  .quick-btn .quick-label{display:none}
+  .quick-btn .quick-value{max-width:92px}
+}
 .stat{font-size:13px;padding:7px 0;color:var(--ps-ink-3);border-bottom:1px solid var(--ps-hair-soft);font-weight:300}
 .stat:last-of-type{border-bottom:0}
 .stat b{color:#eef2f7;font-weight:400}
@@ -521,7 +600,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 /* ---- Overlays ---------------------------------------------------------- */
 #login{background:rgba(6,7,9,.78);backdrop-filter:blur(26px)}
 .login-card{background:rgba(22,25,30,.72);border:1px solid var(--ps-hair);border-radius:20px;box-shadow:0 40px 120px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.07);padding:32px;backdrop-filter:blur(20px)}
-.login-card h2{font-size:26px;font-weight:200}
+.login-card h2{font-size:26px;font-weight:300}
 .login-card p{color:var(--ps-ink-3);font-size:13px;font-weight:300}
 .login-card input{border:0;border-bottom:1px solid var(--ps-hair);border-radius:0;background:transparent;color:#fff;padding:12px 2px;font-size:16px;font-weight:300}
 .login-card input:focus{outline:0;border-bottom-color:var(--ps-focus-line)}
@@ -537,7 +616,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 
 .input-help{background:rgba(5,6,8,.72);backdrop-filter:blur(22px)}
 .help-card{background:rgba(22,25,30,.82);border:1px solid var(--ps-hair);border-radius:20px;box-shadow:0 40px 120px rgba(0,0,0,.7);backdrop-filter:blur(20px)}
-.help-card h2{font-size:26px;font-weight:200}
+.help-card h2{font-size:26px;font-weight:300}
 .help-card p{color:var(--ps-ink-3);font-size:13px;font-weight:300}
 .help-card dt{color:#e4ebf4;font-weight:400}
 .help-card dd{color:var(--ps-ink-3);font-weight:300}
@@ -561,7 +640,7 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 .home-tab .stats{display:none}
 .home-shell{padding:24px 24px 0}
 .home-kicker{display:none}
-.panel h3.home-title{font-size:30px;font-weight:200;line-height:1.14;letter-spacing:.01em;color:#f4f6f9;margin:0 0 22px;text-transform:none}
+.panel h3.home-title{font-size:30px;font-weight:300;line-height:1.14;letter-spacing:.01em;color:#f4f6f9;margin:0 0 22px;text-transform:none}
 .home-card{display:flex;align-items:center;gap:16px;padding:0 0 20px;border:0;border-bottom:1px solid var(--ps-hair);border-radius:0;background:transparent}
 .home-icon{width:78px;height:78px;flex:0 0 78px;border-radius:18px;object-fit:cover;background:rgba(255,255,255,.04);border:1px solid var(--ps-hair)}
 .home-identity{min-width:0}
@@ -602,6 +681,20 @@ h1{font-size:28px;font-weight:200;letter-spacing:.01em;margin-top:5px;color:#f4f
 .reconnect-head{display:flex;align-items:center;gap:9px;font-size:14px}
 .reconnect-head i{width:7px;height:7px;border-radius:50%;background:#ff9f6b;box-shadow:0 0 12px #ff9f6b}
 .reconnect-head span{margin-left:auto;color:var(--ps-ink-3);font:10px ui-monospace,SFMono-Regular,Menlo,monospace}
+/* ---- Approval gate ------------------------------------------------------ */
+#approval{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.62);backdrop-filter:blur(14px)}
+#approval.hidden{display:none}
+.approval-card{width:min(620px,100%);border:1px solid var(--ps-hair);border-radius:22px;background:rgba(13,15,19,.98);box-shadow:0 30px 100px rgba(0,0,0,.7);padding:28px;color:var(--ps-ink)}
+.approval-kicker{font-size:10px;letter-spacing:.16em;color:var(--ps-ink-4);margin-bottom:10px}
+.approval-card h2{font-size:27px;font-weight:300;margin:0 0 10px;color:#f4f6f9}
+.approval-card p{margin:0 0 14px;color:var(--ps-ink-3);font-size:13px;line-height:1.55;font-weight:300}
+.approval-card code,.approval-card pre{display:block;max-height:190px;overflow:auto;margin:0 0 18px;padding:13px 15px;border:1px solid var(--ps-hair);border-radius:12px;background:rgba(0,0,0,.4);color:#eef3fa;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.approval-actions{display:flex;gap:11px;justify-content:flex-end;flex-wrap:wrap}
+.approval-actions button{min-height:46px;border-radius:999px;padding:11px 18px;font-size:13px;font-weight:500}
+.approval-deny{border:1px solid rgba(255,154,168,.45);background:transparent;color:#ffd7dc}
+.approval-deny:hover{border-color:#ff9aa8}
+.approval-approve{border:0;background:linear-gradient(180deg,#f4f5f7,#d4d7dd);color:#16181d}
+.approval-note{margin:14px 0 0!important;font-size:11px!important;color:var(--ps-ink-4)!important}
 #reconnect p{margin:7px 0 0;color:#d6c6bc;font-size:12px;line-height:1.5;font-weight:300}
 .reconnect-form{display:flex;gap:9px;margin-top:13px;flex-wrap:wrap}
 .reconnect-form input{flex:1 1 260px;min-width:0;border:1px solid rgba(255,159,107,.3);border-radius:10px;background:rgba(0,0,0,.3);color:#fff;padding:11px 12px;font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
@@ -780,12 +873,32 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
       <form class="composer" id="composer">
         <textarea id="prompt" rows="1" placeholder="Send a message…"></textarea>
         <div class="composer-row">
-          <span class="composer-hint">ENTER sends · SHIFT+ENTER adds a line · CTRL/⌘K focuses</span>
+          <span class="composer-hint"><span class="key-hint">ENTER sends · SHIFT+ENTER adds a line · CTRL/⌘K focuses</span><span class="pad-hint">✕ SELECT · □ KEYBOARD · △ COMPOSER · L1/R1 PANELS</span></span>
           <div class="composer-tools">
             <span class="mic-status" id="mic-status" aria-live="polite"></span>
-            <button class="icon-btn" id="osk-button" type="button" title="Open the on-screen keyboard" aria-label="Open the on-screen keyboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h0M10 10h0M14 10h0M18 10h0M8 14h8"/></svg></button>
+            <div class="menu-wrap">
+              <button class="quick-btn" id="model-menu-button" type="button" aria-haspopup="menu" aria-expanded="false" title="Choose model">
+                <span class="quick-label">Model</span><span class="quick-value" id="model-menu-value">model</span>
+                <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
+              </button>
+              <div class="quick-menu hidden" id="model-menu" role="menu" aria-label="Model">
+                <div class="quick-menu-head"><span>Model</span><span id="model-menu-provider"></span></div>
+                <div id="model-menu-list"></div>
+                <button class="quick-footer" id="model-menu-more" type="button">All model settings</button>
+              </div>
+            </div>
+            <div class="menu-wrap">
+              <button class="quick-btn" id="effort-menu-button" type="button" aria-haspopup="menu" aria-expanded="false" title="Choose effort">
+                <span class="quick-label">Effort</span><span class="quick-value" id="effort-menu-value">Standard</span>
+                <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
+              </button>
+              <div class="quick-menu hidden" id="effort-menu" role="menu" aria-label="Effort">
+                <div class="quick-menu-head"><span>Effort</span><span>Reply budget</span></div>
+                <div id="effort-menu-list"></div>
+              </div>
+            </div>
+            <button class="icon-btn" id="osk-button" type="button" title="Open the on-screen keyboard" aria-label="Open the on-screen keyboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M9 10h6M8 14h8"/></svg></button>
             <button class="icon-btn" id="mic-button" type="button" title="Dictate with the browser microphone" aria-label="Dictate with the browser microphone" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><path d="M12 18v3"/><path d="M8.5 21h7"/></svg></button>
-            <button class="icon-btn" id="input-help-button" type="button" title="Input help" aria-label="Input help">?</button>
             <button class="send" id="send" type="submit" aria-label="Send message" title="Send message">Send</button>
           </div>
         </div>
@@ -910,6 +1023,7 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
       </div>
     </div>
     <div class="stats">
+      <div class="stats-label">Session</div>
       <div class="stat"><span>Context</span><b id="ctx-text">0 / 120k</b></div>
       <div class="stat"><span>Messages</span><b id="msg-count">0</b></div>
       <div class="stat"><span>Compactions</span><b id="compactions">0</b></div>
@@ -927,6 +1041,20 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
   </div>
   <div class="osk-grid" id="osk-grid"></div>
   <div class="osk-actions" id="osk-actions"></div>
+</div>
+<div id="approval" class="hidden" role="dialog" aria-modal="true" aria-labelledby="approval-title">
+  <div class="approval-card">
+    <div class="approval-kicker">POLICY CHECK</div>
+    <h2 id="approval-title">Approve this action?</h2>
+    <p>The agent is waiting. Nothing runs until you choose.</p>
+    <div id="approval-summary"></div>
+    <pre id="approval-command"></pre>
+    <div class="approval-actions">
+      <button class="approval-deny" id="approval-deny" type="button">Deny</button>
+      <button class="approval-approve" id="approval-approve" type="button">Approve once</button>
+    </div>
+    <p class="approval-note" id="approval-note">If this page cannot answer in time, the action is denied.</p>
+  </div>
 </div>
 <div id="input-help" class="input-help hidden" role="dialog" aria-modal="true" aria-labelledby="input-help-title">
   <div class="help-card">
@@ -958,7 +1086,8 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
 <script>
 const $ = (id) => document.getElementById(id);
 const state = { token: '', busy: false, polling: false, history: [], homeTile: null,
-  connected: null, lostAt: 0, reconnectDetail: '', provider: {}, snapshot: null };
+  connected: null, lostAt: 0, reconnectDetail: '', provider: {}, snapshot: null,
+  modelData: null, approvalId: '' };
 const AUTH_KEY = 'ps5h-token';
 const desktopMode = new URL(window.location.href).searchParams.get('desktop') === '1';
 function applyDesktopMode() {
@@ -1149,10 +1278,70 @@ function bindChips() {
     button.onclick = () => { $('prompt').value = button.dataset.prompt; $('prompt').focus(); };
   });
 }
+function renderApproval(pending) {
+  const box = $('approval');
+  if (!box) return;
+  if (!pending || !pending.id) {
+    box.classList.add('hidden');
+    state.approvalId = '';
+    return;
+  }
+  const changed = state.approvalId !== pending.id;
+  state.approvalId = pending.id;
+  $('approval-summary').textContent = pending.summary || ('Tool: ' + (pending.tool || 'action'));
+  const command = $('approval-command');
+  command.textContent = pending.command || '';
+  command.style.display = pending.command ? 'block' : 'none';
+  const timeout = Math.max(1, Math.round(Number(pending.timeout_ms || 120000) / 1000));
+  $('approval-note').textContent =
+    'If this page cannot answer within ' + timeout + ' seconds, the action is denied.';
+  box.classList.remove('hidden');
+  if (changed) $('approval-approve').focus({ preventScroll: true });
+}
+async function resolveApproval(approved) {
+  if (!state.approvalId) return;
+  const id = state.approvalId;
+  $('approval-approve').disabled = true;
+  $('approval-deny').disabled = true;
+  try {
+    await api('/api/approval', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, approved }), timeoutMs: 15000
+    });
+    toast(approved ? 'Action approved' : 'Action denied');
+    $('approval').classList.add('hidden');
+    state.approvalId = '';
+    await refreshState();
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else toast(String(error.message || error));
+  } finally {
+    $('approval-approve').disabled = false;
+    $('approval-deny').disabled = false;
+  }
+}
+$('approval-approve').addEventListener('click', () => resolveApproval(true));
+$('approval-deny').addEventListener('click', () => resolveApproval(false));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !$('approval').classList.contains('hidden')) {
+    event.preventDefault();
+    resolveApproval(false);
+  }
+});
 function renderState(data) {
   $('model').textContent = data.model || 'model';
-  $('mode').textContent = data.mode === 'plan' ? 'Plan · read only' : 'Full access';
-  $('mode').classList.toggle('full', data.mode !== 'plan');
+  const sandbox = data.sandbox || {};
+  const policy = String(sandbox.approval_policy || 'never');
+  const policyLabel = policy.charAt(0).toUpperCase() + policy.slice(1);
+  const modeLabel = sandbox.label || (data.mode === 'plan' ? 'Read-only' : 'Workspace write');
+  $('mode').textContent = modeLabel + ' · ' + policyLabel;
+  $('mode').classList.toggle('full', sandbox.mode === 'full-access');
+  $('mode').title = 'Sandbox: ' + modeLabel +
+    '\nApprovals: ' + policyLabel +
+    '\nNetwork: ' + (sandbox.network ? 'on' : 'off') +
+    '\nBackend: ' + String(sandbox.backend || 'unknown') +
+    (sandbox.unsandboxed ? '\nUNSANDBOXED: OS path confinement is not active.' : '');
+  renderApproval(data.approval);
   const context = data.context || {};
   const used = Number(context.chars || 0), limit = Number(context.limit || 1);
   $('ctxbar').style.width = Math.min(100, Math.round(used / Math.max(1, limit) * 100)) + '%';
@@ -1182,6 +1371,7 @@ function renderState(data) {
   state.snapshot = data;
   state.provider = data.provider || {};
   if (!state.provider.compute_peer) state.configuredProvider = state.provider;
+  renderQuickButtons();
   if (data.session_title) $('session-title').textContent =
     desktopMode && data.session_title === 'Console workspace' ? 'Harness workspace' : data.session_title;
   renderComputeActive(state.provider);
@@ -1221,6 +1411,169 @@ function renderModelRoute(current) {
     if (stop) stop.onclick = stopCompute;
   } else {
     el.textContent = '';
+  }
+}
+// The two composer pickers are small PS5 settings menus. Effort maps to the
+// reply token budget because the provider request has no reasoning-effort field.
+const EFFORTS = [
+  { id: 'auto', label: 'Auto', tokens: 0, note: 'Provider default' },
+  { id: 'light', label: 'Light', tokens: 1024, note: '1,024 tokens · short replies' },
+  { id: 'standard', label: 'Standard', tokens: 4096, note: '4,096 tokens · balanced' },
+  { id: 'deep', label: 'Deep', tokens: 8192, note: '8,192 tokens · long replies' },
+  { id: 'max', label: 'Max', tokens: 16384, note: '16,384 tokens · longest' }
+];
+function effortForTokens(value) {
+  const tokens = Number(value || 0);
+  if (!tokens) return EFFORTS[0];
+  if (tokens <= 1536) return EFFORTS[1];
+  if (tokens <= 6144) return EFFORTS[2];
+  if (tokens <= 12288) return EFFORTS[3];
+  return EFFORTS[4];
+}
+function currentModelInfo() {
+  if (state.modelData && state.modelData.current) return state.modelData.current;
+  return state.provider || {};
+}
+function renderQuickButtons() {
+  const info = currentModelInfo();
+  const model = info.model || 'model';
+  if ($('model-menu-value')) $('model-menu-value').textContent = model;
+  if ($('model-menu-button')) $('model-menu-button').title = 'Model: ' + model;
+  const effort = effortForTokens(info.max_tokens);
+  if ($('effort-menu-value')) $('effort-menu-value').textContent = effort.label;
+  if ($('effort-menu-button')) $('effort-menu-button').title = 'Effort: ' + effort.label + ' · ' + effort.note;
+}
+async function ensureModelData() {
+  if (state.modelData && state.modelData.current) return state.modelData;
+  const data = await api('/api/model', { timeoutMs: 10000 });
+  state.modelData = data;
+  return data;
+}
+function closeQuickMenus(restoreFocus) {
+  const focusedMenu = document.activeElement instanceof Element ? document.activeElement.closest('.quick-menu') : null;
+  document.querySelectorAll('.quick-menu').forEach((menu) => menu.classList.add('hidden'));
+  document.querySelectorAll('.quick-btn').forEach((button) => button.setAttribute('aria-expanded', 'false'));
+  if (restoreFocus && focusedMenu) {
+    const trigger = focusedMenu.id === 'model-menu' ? $('model-menu-button') : $('effort-menu-button');
+    if (trigger) trigger.focus({ preventScroll: true });
+  }
+}
+function focusQuickMenu(menu) {
+  if (!menu || menu.classList.contains('hidden')) return;
+  const target = menu.querySelector('.quick-item.active') || menu.querySelector('.quick-item');
+  if (target) target.focus({ preventScroll: true });
+}
+function renderModelMenu(data) {
+  const current = data.current || {};
+  $('model-menu-provider').textContent = current.local ? 'On console' : (current.base_url || '');
+  const seen = new Set();
+  const rows = [];
+  const add = (name, provider, base, keyEnv, local) => {
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    rows.push({ name, provider, base, keyEnv, local });
+  };
+  add(current.model, 'Current endpoint', current.base_url, current.api_key_env, current.local);
+  for (const preset of (data.presets || [])) {
+    if (preset.local) continue;
+    for (const name of (preset.models || [])) {
+      add(name, preset.label || preset.id || 'Provider', preset.base_url,
+        preset.api_key_env || '', false);
+    }
+  }
+  if (!rows.length) {
+    $('model-menu-list').innerHTML = '<div class="quick-empty">No models are configured. Open the model settings to add one.</div>';
+    return;
+  }
+  $('model-menu-list').innerHTML = rows.map((row) => {
+    const active = row.name === current.model && (!row.base || row.base === current.base_url);
+    const meta = row.provider + (row.local ? ' · on console' : '');
+    return '<button class="quick-item' + (active ? ' active' : '') + '" type="button" role="menuitemradio" aria-checked="' + active + '"' +
+      ' data-model="' + esc(row.name) + '" data-base="' + esc(row.base || '') + '" data-key-env="' + esc(row.keyEnv || '') + '">' +
+      '<span><span class="quick-name">' + esc(row.name) + '</span><small>' + esc(meta) + '</small></span>' +
+      '<span class="quick-check" aria-hidden="true">✓</span></button>';
+  }).join('');
+}
+function renderEffortMenu() {
+  const current = currentModelInfo();
+  const active = effortForTokens(current.max_tokens).id;
+  $('effort-menu-list').innerHTML = EFFORTS.map((effort) =>
+    '<button class="quick-item' + (effort.id === active ? ' active' : '') + '" type="button" role="menuitemradio" aria-checked="' +
+    (effort.id === active) + '" data-tokens="' + effort.tokens + '">' +
+    '<span><span class="quick-name">' + effort.label + '</span><small>' + effort.note + '</small></span>' +
+    '<span class="quick-check" aria-hidden="true">✓</span></button>').join('');
+}
+async function toggleModelMenu(event) {
+  if (event) event.stopPropagation();
+  const menu = $('model-menu');
+  const opening = menu.classList.contains('hidden');
+  closeQuickMenus();
+  if (!opening) return;
+  $('model-menu-button').setAttribute('aria-expanded', 'true');
+  menu.classList.remove('hidden');
+  $('model-menu-list').innerHTML = '<div class="quick-empty">Loading models…</div>';
+  try { renderModelMenu(await ensureModelData()); focusQuickMenu(menu); }
+  catch (error) { $('model-menu-list').innerHTML = '<div class="quick-empty">' + esc(error.message || 'Could not load models') + '</div>'; }
+}
+function toggleEffortMenu(event) {
+  if (event) event.stopPropagation();
+  const menu = $('effort-menu');
+  const opening = menu.classList.contains('hidden');
+  closeQuickMenus();
+  if (!opening) return;
+  $('effort-menu-button').setAttribute('aria-expanded', 'true');
+  menu.classList.remove('hidden');
+  renderEffortMenu();
+  focusQuickMenu(menu);
+}
+async function chooseModel(button) {
+  const model = button.dataset.model || '';
+  const base = button.dataset.base || '';
+  const current = currentModelInfo();
+  closeQuickMenus();
+  $('model-menu-button').focus({ preventScroll: true });
+  if (!model || (model === current.model && (!base || base === current.base_url))) {
+    $('model-menu-button').focus({ preventScroll: true });
+    return;
+  }
+  const payload = { model };
+  if (base && base !== current.base_url) {
+    payload.base_url = base;
+    payload.local = false;
+    payload.api_key_env = button.dataset.keyEnv || '';
+    payload.api_key_file = '';
+  }
+  try {
+    const data = await api('/api/model', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), timeoutMs: 20000
+    });
+    state.modelData = data;
+    renderQuickButtons();
+    toast('Model switched to ' + model);
+    await refreshState();
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else toast(String(error.message || error));
+  }
+}
+async function chooseEffort(button) {
+  const tokens = Number(button.dataset.tokens || 0);
+  closeQuickMenus();
+  $('effort-menu-button').focus({ preventScroll: true });
+  const effort = effortForTokens(tokens);
+  try {
+    const data = await api('/api/model', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ max_tokens: tokens }), timeoutMs: 20000
+    });
+    state.modelData = data;
+    renderQuickButtons();
+    toast('Effort: ' + effort.label + (tokens ? ' · ' + tokens.toLocaleString() + ' tokens' : ' · provider default'));
+    await refreshState();
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else toast(String(error.message || error));
   }
 }
 function fillModelSuggestions(presets, current) {
@@ -1267,6 +1620,7 @@ async function loadModelSettings() {
       : current;
     fillModelForm(formSource, data.presets);
     renderModelCurrent(current);
+    renderQuickButtons();
   } catch (error) {
     if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
     else $('model-error').textContent = String(error.message || error);
@@ -1328,6 +1682,7 @@ async function applyModelSettings(event) {
     });
     state.modelData = data;
     fillModelForm(data.current, data.presets);
+    renderQuickButtons();
     toast('Model switched to ' + (data.current && data.current.model || model));
     await refreshState();
   } catch (error) {
@@ -1619,6 +1974,7 @@ $('model').addEventListener('click', () => selectTab('model'));
 $('model-preset').addEventListener('change', applyModelPreset);
 $('model-form').addEventListener('submit', applyModelSettings);
 function selectTab(name) {
+  closeQuickMenus();
   document.body.classList.toggle('home-tab', name === 'home');
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   ['activity', 'tools', 'compute', 'model', 'home'].forEach((panel) => {
@@ -1878,6 +2234,7 @@ function activateFocused() {
   if (typeof active.click === 'function') active.click();
 }
 function controllerBack() {
+  if (document.querySelector('.quick-menu:not(.hidden)')) { closeQuickMenus(true); return; }
   if (inputState.osk) { closeOSK(); return; }
   if (!$('input-help').classList.contains('hidden')) { toggleHelp(false); return; }
   if (document.body.classList.contains('mobile-panel')) { closeMobilePanel(); return; }
@@ -1951,6 +2308,7 @@ function setPad(pad) {
     inputState.lastDir = '';
   }
   inputState.pad = pad;
+  document.body.classList.toggle('has-pad', !!pad);
   $('input-pill').textContent = pad ? ('Input · ' + padLabel(pad)) : 'Keyboard + mouse';
   $('input-pill').classList.toggle('on', !!pad);
 }
@@ -2249,7 +2607,27 @@ $('osk-button').addEventListener('click', () => toggleOSK(false));
 $('osk-close').addEventListener('click', closeOSK);
 $('mic-button').addEventListener('click', startDictation);
 $('input-pill').addEventListener('click', () => toggleHelp());
-$('input-help-button').addEventListener('click', () => toggleHelp(true));
+$('model-menu-button').addEventListener('click', toggleModelMenu);
+$('effort-menu-button').addEventListener('click', toggleEffortMenu);
+$('model-menu-more').addEventListener('click', (event) => {
+  event.stopPropagation();
+  closeQuickMenus();
+  selectTab('model');
+});
+$('model-menu-list').addEventListener('click', (event) => {
+  const item = event.target.closest('[data-model]');
+  if (item) chooseModel(item);
+});
+$('effort-menu-list').addEventListener('click', (event) => {
+  const item = event.target.closest('[data-tokens]');
+  if (item) chooseEffort(item);
+});
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('.menu-wrap')) closeQuickMenus();
+});
+document.addEventListener('focusin', (event) => {
+  if (!event.target.closest('.menu-wrap')) closeQuickMenus();
+});
 $('help-close').addEventListener('click', () => toggleHelp(false));
 $('prompt').addEventListener('select', () => saveCaret($('prompt')));
 $('prompt').addEventListener('click', () => saveCaret($('prompt')));
@@ -2261,6 +2639,7 @@ document.addEventListener('keydown', (event) => {
     if (panel) { event.preventDefault(); selectTab(panel); return; }
   }
   if (event.key === 'Escape') {
+    if (document.querySelector('.quick-menu:not(.hidden)')) { closeQuickMenus(true); event.preventDefault(); return; }
     if (inputState.osk) { closeOSK(); event.preventDefault(); return; }
     if (!$('input-help').classList.contains('hidden')) { toggleHelp(false); event.preventDefault(); return; }
     if (document.body.classList.contains('mobile-panel')) { closeMobilePanel(); event.preventDefault(); return; }
@@ -2392,6 +2771,14 @@ boot();
 </script>
 </body>
 </html>)PS5HUI";
+    const std::string marker = "/*__PS5H_FONTS__*/";
+    const std::size_t at = html.find(marker);
+    if (at != std::string::npos) {
+      html.replace(at, marker.size(), web_font_faces());
+    }
+    return html;
+  }();
+  return page.c_str();
 }
 
 }  // namespace ps5h

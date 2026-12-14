@@ -98,6 +98,12 @@ With no config and no root flags, the backend uses a stable per-user workspace:
 backend with `--desktop`, so Finder, Explorer and Linux file managers do not
 expose `/` or the launch directory by accident.
 
+To open a project folder, pass `--workspace /absolute/path` to the app. When a
+GUI launcher cannot pass arguments, set `PS5H_WORKSPACE` to the same absolute
+path before launch. That folder becomes both the read root and the write root.
+The harness reads `AGENTS.md`, `CLAUDE.md`, `.hermes.md`, `SOUL.md` and
+`.cursorrules` from it at startup. The app still has no folder-picker control.
+
 `allowed_roots` and `read_roots` still control file access. The desktop flag
 does not widen them.
 
@@ -121,7 +127,30 @@ peer gets the model endpoint, not files, tools or session content.
 The serving node accepts one compute request at a time. Tokens grant full access
 to the node that issued them; use this only on a trusted LAN.
 
-## Limits
+## Access control and approvals
+
+The backend applies the sandbox mode and approval policy before every tool. The
+window shows the active mode and policy in the status line. When an approval is
+waiting, the window shows a native prompt:
+
+- macOS: an AppKit alert.
+- Windows: a Win32 message box.
+- Linux: a GTK dialog.
+
+Approve once or deny. If the window closes or the timeout expires, the action is
+denied. A direct shell command uses the same policy.
+
+Start the app with a mode and policy:
+
+```sh
+"build/desktop/PS5 Harness.app/Contents/MacOS/PS5Harness" \
+  --workspace /absolute/project --sandbox workspace-write --approvals smart
+```
+
+The same values can come from `sandbox` and `approvals` in the config, or from
+`PS5H_SANDBOX` and `PS5H_APPROVALS`.
+
+## Packaging notes
 
 - The app is not code-signed, notarized or auto-updated.
 - macOS and Windows need their system libraries. Linux needs GTK3 at runtime.

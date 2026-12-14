@@ -24,6 +24,10 @@ struct McpServerConfig {
   std::string command;
   std::vector<std::string> args;
   std::map<std::string, std::string> env;
+  // Empty allowed_tools means every discovered tool is available. A name in
+  // denied_tools always wins, so a narrow allow list cannot re-enable it.
+  std::vector<std::string> allowed_tools;
+  std::vector<std::string> denied_tools;
   int startup_timeout_ms = 10000;
   int call_timeout_ms = 30000;
 };

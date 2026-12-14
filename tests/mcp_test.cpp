@@ -57,6 +57,20 @@ void test_config() {
   assert(servers[0].env.at("MCP_TEST") == "1");
   assert(servers[0].startup_timeout_ms == 2000);
   assert(servers[0].call_timeout_ms == 4000);
+  assert(servers[0].allowed_tools.empty());
+  assert(servers[0].denied_tools.empty());
+
+  Json filtered = Json::parse(
+      "[{\"name\":\"filtered\",\"command\":\"x\","
+      "\"allowed_tools\":[\"echo\",\"add\"],\"denied_tools\":[\"add\"]}]");
+  assert(mcp_configs_from_json(filtered, &servers, &error));
+  assert(servers[0].allowed_tools.size() == 2);
+  assert(servers[0].denied_tools.size() == 1);
+
+  assert(!mcp_configs_from_json(
+      Json::parse("[{\"name\":\"x\",\"command\":\"c\","
+                  "\"denied_tools\":[\"\"]}]"),
+      &servers, &error));
 
   assert(mcp_configs_from_json(Json::array(), &servers, &error));
   assert(servers.empty());
@@ -121,6 +135,21 @@ void test_discovery_and_calls(const std::string& fixture) {
   assert(failure["server"].as_string() == "fixture");
 
   client->stop();
+
+  // A filter applies to the server's own tool names. Deny wins over allow.
+  McpServerConfig filtered = config;
+  filtered.name = "filtered";
+  filtered.allowed_tools = {"echo", "add"};
+  filtered.denied_tools = {"add"};
+  auto filtered_client = std::make_shared<McpClient>(filtered);
+  assert(filtered_client->start(&error));
+  assert(filtered_client->tools().size() == 1);
+  assert(filtered_client->tools()[0].name == "echo");
+  ToolRegistry filtered_registry;
+  assert(register_mcp_tools(filtered_registry, {filtered_client}, log) == 1);
+  assert(filtered_registry.find("mcp_filtered_echo") != nullptr);
+  assert(filtered_registry.find("mcp_filtered_add") == nullptr);
+  filtered_client->stop();
 }
 
 void test_timeout_and_recovery(const std::string& fixture) {

@@ -2,6 +2,7 @@
 
 #include "ps5h/console_ui.h"
 #include "ps5h/net.h"
+#include "ps5h/permissions.h"
 
 #if !defined(_WIN32)
 #include <signal.h>
@@ -241,7 +242,8 @@ void respond(net::Socket fd, int status, const std::string& type, const std::str
                      "Referrer-Policy: no-referrer\r\n";
   if (type == "text/html; charset=utf-8") {
     head += "Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; "
-            "script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'\r\n";
+            "script-src 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "
+            "connect-src 'self'\r\n";
   }
   head += "\r\n";
   send_all(fd, head + body);
@@ -671,6 +673,10 @@ Json state_json(const Shared& shared) {
   state["provider"] = model_json(model);
   state["compute"] = compute_json(shared);
   state["mode"] = shared.options.plan_mode ? "plan" : "full";
+  if (shared.options.permissions) {
+    state["sandbox"] = shared.options.permissions->status();
+    state["approval"] = shared.options.permissions->pending_approval();
+  }
   state["session_title"] = "Console workspace";
   Json tools = Json::array();
   for (const Tool& tool : shared.tools->tools()) {
@@ -717,6 +723,19 @@ ConsoleScreen console_screen(Shared& shared) {
   if (slash != std::string::npos) base.resize(slash);
   view.provider = model.local_model ? "on-console (loopback)" : base;
   view.mode = shared.options.plan_mode ? "plan" : "full";
+  if (shared.options.permissions) {
+    const Json permission_status = shared.options.permissions->status();
+    view.sandbox = permission_status["label"].as_string();
+    view.approvals = permission_status["approval_policy"].as_string();
+    view.sandbox_backend = permission_status["backend"].as_string();
+    view.sandbox_enforced = permission_status["enforced"].as_bool(false);
+    view.unsandboxed = permission_status["unsandboxed"].as_bool(false);
+    const Json pending = shared.options.permissions->pending_approval();
+    view.approval_pending = pending.is_object();
+    if (view.approval_pending) {
+      view.approval_summary = pending["summary"].as_string();
+    }
+  }
   view.busy = shared.busy.load();
   {
     std::unique_lock<std::mutex> lock(shared.chat, std::try_to_lock);
@@ -1242,6 +1261,70 @@ void handle_connection(net::Socket fd, Shared* shared) {
     } else {
       respond_json(fd, 200, state_json(*shared));
     }
+    net::close_socket(fd);
+    return;
+  }
+
+  // The browser and the native desktop poll /api/state for the pending
+  // approval. This endpoint answers it. The agent thread is waiting on the same
+  // broker, so a valid decision unblocks the tool or returns an error.
+  if (path == "/api/approval") {
+    if (!shared->options.permissions) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "approval broker unavailable";
+      respond_json(fd, 503, body);
+      net::close_socket(fd);
+      return;
+    }
+    if (request.method == "GET") {
+      Json body = Json::object();
+      body["ok"] = true;
+      body["pending"] = shared->options.permissions->pending_approval();
+      respond_json(fd, 200, body);
+      net::close_socket(fd);
+      return;
+    }
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    Json input;
+    try {
+      input = Json::parse(request.body);
+    } catch (const JsonError& failure) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = std::string("invalid JSON: ") + failure.what();
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    const std::string id = input["id"].as_string();
+    if (id.empty() || !input["approved"].is_bool()) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "id and approved (boolean) are required";
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    const bool approved = input["approved"].as_bool(false);
+    const std::string reason = input["reason"].as_string(
+        approved ? std::string() : std::string("approval was denied by the user"));
+    if (!shared->options.permissions->resolve_approval(id, approved, reason)) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "no approval with that id is waiting";
+      respond_json(fd, 404, body);
+      net::close_socket(fd);
+      return;
+    }
+    Json body = Json::object();
+    body["ok"] = true;
+    body["approved"] = approved;
+    respond_json(fd, 200, body);
     net::close_socket(fd);
     return;
   }

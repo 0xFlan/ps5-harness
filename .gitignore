@@ -9,3 +9,4 @@ examples/plugins/**/*.dylib
 fuzz/corpus/
 .DS_Store
 config.json
+backup-PVLT00001/

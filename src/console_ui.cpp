@@ -369,7 +369,13 @@ std::string ConsoleUi::frame(int width, int height) const {
   const std::vector<ConsoleElement> elements = layout(view, st_);
 
   Canvas canvas(w, h);
-  canvas.put(0, 0, "PS5 HARNESS " + ascii_of(view.build, 32) + "  mode " + view.mode);
+  canvas.put(0, 0, "PS5 HARNESS " + ascii_of(view.build, 32) + "  mode " +
+                       view.mode + "  " + ascii_of(view.sandbox, 42) +
+                       "  approvals " + ascii_of(view.approvals, 16) +
+                       (view.unsandboxed ? "  UNSANDBOXED" : ""));
+  if (view.approval_pending) {
+    canvas.put(1, 0, "APPROVAL REQUIRED: " + ascii_of(view.approval_summary, 90));
+  }
   if (std::chrono::steady_clock::now() < driving_until_) {
     const std::string tag = "[agent driving]";
     canvas.put(0, w - static_cast<int>(tag.size()) - 1, tag);

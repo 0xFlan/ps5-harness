@@ -53,9 +53,10 @@ struct DelegationConfig {
   LogFn log;
   UrlPolicy policy;
   SecretSet secrets;
+  PermissionManager* permissions = nullptr;
   RuntimeBudget budget;
   std::string parent_system_prompt;
-  int parent_max_steps = 12;
+  int parent_max_steps = 32;
   bool model_locked = false;       // --model wins over a child profile
   bool max_steps_locked = false;   // --max-steps wins over a child profile
   int max_depth = 2;

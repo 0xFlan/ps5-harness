@@ -11,7 +11,7 @@
   "plugins_dir": "",
   "agents_dir": "/data/homebrew",
   "skills_dir": "/data/homebrew/skills",
-  "max_steps": 12,
+  "max_steps": 32,
   "delegation_max_depth": 2,
   "allowed_roots": ["/data/homebrew"],
   "read_roots": ["/data/homebrew"],

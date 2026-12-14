@@ -104,6 +104,7 @@ std::string Trim(const std::string& text) {
 @property(nonatomic, strong) NSMutableArray<NSButton*>* navButtons;
 @property(nonatomic, copy) NSString* panel;
 @property(nonatomic, copy) NSString* snapshotPath;
+@property(nonatomic, copy) NSString* approvalShown;
 @property(nonatomic) BOOL ready;
 @property(nonatomic) BOOL polling;
 @property(nonatomic) BOOL busy;
@@ -126,6 +127,7 @@ std::string Trim(const std::string& text) {
     _extraArgs = args;
     _snapshotPath = [snapshot copy];
     _panel = @"workspace";
+    _approvalShown = @"";
     _workQueue = dispatch_queue_create("dev.ps5h.desktop", DISPATCH_QUEUE_SERIAL);
     _navButtons = [NSMutableArray array];
   }
@@ -166,7 +168,7 @@ std::string Trim(const std::string& text) {
       strongSelf.ready = YES;
       strongSelf.connection.stringValue = @"Connected to local harness";
       strongSelf.connection.textColor = GoodColor();
-      strongSelf.status.stringValue = @"Full access · starting";
+      strongSelf.status.stringValue = @"Connecting · starting";
       [strongSelf pollNow];
       strongSelf.timer = [NSTimer scheduledTimerWithTimeInterval:2.0
                                                           target:strongSelf
@@ -531,6 +533,46 @@ std::string Trim(const std::string& text) {
   [self.transcript scrollRangeToVisible:NSMakeRange(all.length, 0)];
 }
 
+- (void)maybeShowApproval:(const Json&)state {
+  const Json& pending = state["approval"];
+  if (!pending.is_object()) {
+    self.approvalShown = @"";
+    return;
+  }
+  const std::string id = pending["id"].as_string();
+  if (id.empty() || [self.approvalShown isEqualToString:String(id)]) return;
+  self.approvalShown = String(id);
+  NSString* summary = String(pending["summary"].as_string("The agent needs approval."));
+  NSString* command = String(pending["command"].as_string());
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.alertStyle = NSAlertStyleWarning;
+  alert.messageText = @"Approve this action?";
+  alert.informativeText = command.length > 0
+                              ? [NSString stringWithFormat:@"%@\n\n%@", summary, command]
+                              : summary;
+  [alert addButtonWithTitle:@"Approve once"];
+  [alert addButtonWithTitle:@"Deny"];
+  const BOOL approved = [alert runModal] == NSAlertFirstButtonReturn;
+  __weak AppDelegate* weakSelf = self;
+  dispatch_async(_workQueue, ^{
+    Json body = Json::object();
+    body["id"] = id;
+    body["approved"] = approved;
+    std::string error;
+    self->_client->post("/api/approval", body, &error, 15);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      AppDelegate* strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      strongSelf.approvalShown = @"";
+      if (!error.empty()) {
+        strongSelf.errorLabel.stringValue = String(error);
+        strongSelf.errorLabel.hidden = NO;
+      }
+      [strongSelf pollNow];
+    });
+  });
+}
+
 - (void)pollNow {
   if (!self.ready || self.polling) return;
   self.polling = YES;
@@ -558,10 +600,16 @@ std::string Trim(const std::string& text) {
       } else {
         strongSelf.status.textColor = MutedColor();
         const std::string modelName = state["model"].as_string("no model");
-        const std::string mode = state["mode"].as_string("full");
-        strongSelf.status.stringValue = [NSString stringWithFormat:@"%@ · %@",
-                                                                   String(mode), String(modelName)];
+        const std::string sandbox = state["sandbox"]["label"].as_string(
+            state["mode"].as_string("full"));
+        const std::string policy = state["sandbox"]["approval_policy"].as_string(
+            "never");
+        strongSelf.status.stringValue =
+            [NSString stringWithFormat:@"%@ · approvals %@ · %@",
+                                       String(sandbox), String(policy),
+                                       String(modelName)];
       }
+      [strongSelf maybeShowApproval:state];
       [strongSelf renderInspector];
     });
   });
@@ -749,9 +797,11 @@ int RunSmoke(const std::vector<std::string>& extra) {
     client.shutdown();
     return 1;
   }
-  std::printf("desktop smoke: ok node=%s model=%s\n",
+  std::printf("desktop smoke: ok node=%s model=%s sandbox=%s approvals=%s\n",
               node["node"].as_string("harness").c_str(),
-              state["model"].as_string("unknown").c_str());
+              state["model"].as_string("unknown").c_str(),
+              state["sandbox"]["mode"].as_string("unknown").c_str(),
+              state["sandbox"]["approval_policy"].as_string("unknown").c_str());
   client.shutdown();
   return 0;
 }

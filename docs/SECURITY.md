@@ -150,6 +150,25 @@ test that proves it must ship with the change.
     plan mode as a browser turn on the receiving node; `peer_turns: false`
     refuses it with 403. Tokens never appear in a tool result, `/api/peers`, the
     page or a log. `peer_ask` is removed from the registry in plan mode.
+18. **Sandbox and approval checks run before execution.** One
+    `PermissionManager` is shared by the agent, direct CLI call, shell, server
+    and screen. The agent checks it before every tool handler. A blocked call
+    returns a `tool error` to the model and does not start the handler.
+    - Read-only rejects file and UI writes before they run.
+    - Workspace-write uses the selected workspace as the only writable tree.
+      The macOS shell profile and the Linux bubblewrap profile enforce the
+      boundary for child processes.
+    - Full-access removes the file boundary and applies the network choice.
+    - Network tools and shell commands fail while network is off. Shell domain
+      allow and deny lists are checked before the child starts.
+    - Manual and smart approvals use the browser broker, the native dialogs or
+      a TTY prompt. A missing prompt, a denial or a timeout returns a tool
+      error and never runs the action.
+    - PS5 has no OS sandbox. The status surface says `unsandboxed`. Approvals
+      still run. Shell needs both `full-access` and the explicit
+      `--allow-unsandboxed-shell` opt-in.
+    - Windows has no shell backend. The shell tool returns a clear error before
+      any process starts.
 
 ## Secret handling
 
@@ -216,7 +235,7 @@ delete path.
       and `sce_sys/`; `contentVersion` bumped.
 - [ ] Title ID unique; `contentId` contains it and ends with 16 uppercase
       alphanumerics.
-- [ ] License allows redistribution; source in the repo; `author` credited.
+- [ ] License allows redistribution; source is in the repo.
 - [ ] Support matrix names exact firmware and exploit toolchain.
 - [ ] Disclosure path documented: where to report a vulnerability, and the
       commitment not to publish before a fix.

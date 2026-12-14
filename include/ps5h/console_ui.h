@@ -23,6 +23,13 @@ struct ConsoleScreen {
   std::string model;
   std::string provider;
   std::string mode = "full";
+  std::string sandbox = "workspace-write";
+  std::string approvals = "never";
+  std::string sandbox_backend;
+  bool sandbox_enforced = true;
+  bool unsandboxed = false;
+  bool approval_pending = false;
+  std::string approval_summary;
   bool busy = false;
   std::vector<std::string> transcript;
   std::vector<std::string> activity;

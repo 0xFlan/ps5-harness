@@ -1,5 +1,7 @@
 #include "ps5h/agent.h"
 
+#include "ps5h/permissions.h"
+
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -256,6 +258,15 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
       if (!tool->handler) {
         results[i] = "tool " + name + " has no handler";
         continue;
+      }
+      if (permissions_ != nullptr) {
+        const ApprovalDecision decision =
+            permissions_->authorize_tool(name, arguments);
+        if (!decision.allowed) {
+          results[i] = "tool error: " + secrets_.redact(decision.reason);
+          log_("tool " + name + " " + secrets_.redact(decision.reason));
+          continue;
+        }
       }
 
       log_("tool " + name + " " +

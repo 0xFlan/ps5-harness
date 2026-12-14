@@ -10,6 +10,8 @@
 
 namespace ps5h {
 
+class PermissionManager;
+
 struct ModelConfig {
   std::string base_url = "https://api.openai.com/v1";
   std::string model = "gpt-4o-mini";
@@ -35,7 +37,7 @@ struct ModelConfig {
 };
 
 struct AgentOptions {
-  int max_steps = 12;
+  int max_steps = 32;
   std::string system_prompt;
 };
 
@@ -76,6 +78,11 @@ class Agent {
   // run/run_messages (the server holds its chat mutex for both).
   ModelConfig model_config() const { return config_; }
   void set_model_config(const ModelConfig& config) { config_ = config; }
+  // Optional approval/sandbox gate. It is checked before every tool handler.
+  // A null gate is the legacy permissive path used by isolated unit tests.
+  void set_permissions(PermissionManager* permissions) {
+    permissions_ = permissions;
+  }
   void set_api_key_override(const std::string& key);
   // The peer token is never part of ModelConfig or model_json. Callers set it
   // only when they install a validated compute route, and clear it when they
@@ -96,6 +103,7 @@ class Agent {
   SecretSet secrets_;
   RuntimeBudget budget_;
   ToolExecutor executor_;
+  PermissionManager* permissions_ = nullptr;
   std::string api_key_override_;
   std::string compute_token_;
 };

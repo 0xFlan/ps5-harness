@@ -13,6 +13,7 @@
 namespace ps5h {
 
 class ConsoleUi;
+class PermissionManager;
 
 // Shared with the agent's log callback so the browser can poll live activity
 // while a turn is running.
@@ -47,6 +48,9 @@ struct ServerOptions {
   // console HTML or its browser assets.
   bool native_desktop = false;
   std::size_t context_chars = 120000;
+  // Shared sandbox and approval policy. The browser approval endpoint resolves
+  // the same broker the agent waits on.
+  std::shared_ptr<PermissionManager> permissions;
   // Used only for the local ShadowMountPlus registration API and the embedded
   // home-screen tile. It is empty in tests that do not need a network client.
   HttpFn http;

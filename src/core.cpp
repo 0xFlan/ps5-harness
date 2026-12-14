@@ -65,10 +65,13 @@ bool valid_tool_name(const std::string& name) {
 
 bool is_mutating_tool(const std::string& name) {
   return name == "fs_write" || name == "fs_edit" || name == "fs_mkdir" ||
-         name == "fs_move" || name == "fs_delete" || name == "http_get" ||
+         name == "fs_move" || name == "fs_delete" || name == "shell" ||
+         name == "http_get" ||
          name == "download" || name == "screen_press" ||
          name == "screen_type" || name == "screen_flow" ||
-         name == "peer_ask" || name == "memory";
+         name == "peer_ask" || name == "memory" ||
+         name == "save_mount" || name == "save_patch" ||
+         name == "save_unmount";
 }
 
 bool is_mcp_tool_name(const std::string& name) {

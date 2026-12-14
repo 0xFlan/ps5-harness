@@ -56,6 +56,7 @@ std::atomic<bool> g_chat_running{false};
 std::atomic<bool> g_closing{false};
 std::atomic<int> g_tab{kIdWorkspace};
 std::vector<std::string> g_peer_names;
+std::string g_approval_prompted;
 
 enum class Action { NewSession, Refresh, UseSelected, StopCompute };
 
@@ -68,6 +69,9 @@ struct Snapshot {
   bool show_use = false;
   bool show_stop = false;
   bool show_return = false;
+  std::string approval_id;
+  std::string approval_summary;
+  std::string approval_command;
 };
 
 struct ChatDone {
@@ -328,8 +332,11 @@ bool text_roundtrip() {
 }
 
 std::string status_text(const Json& state, const Json& peers) {
+  const std::string sandbox = text_of(state["sandbox"]["label"],
+                                      text_of(state["mode"], "full"));
+  const std::string policy = text_of(state["sandbox"]["approval_policy"], "never");
   std::string status = "Model: " + text_of(state["model"], "not configured") +
-                       "   |   Mode: " + text_of(state["mode"], "full");
+                       "   |   " + sandbox + " · approvals " + policy;
   if (peers["peers"].is_array()) {
     status += "   |   Peers: " + std::to_string(peers["peers"].items().size());
   }
@@ -356,6 +363,43 @@ void post_snapshot(std::unique_ptr<Snapshot> snapshot) {
   if (g_closing.load() || g_window == nullptr) return;
   PostMessageW(g_window, kMsgSnapshot, 0,
                reinterpret_cast<LPARAM>(snapshot.release()));
+}
+
+void maybe_prompt_approval(const Snapshot& snapshot) {
+  if (g_window == nullptr) return;
+  if (snapshot.approval_id.empty()) {
+    g_approval_prompted.clear();
+    return;
+  }
+  if (snapshot.approval_id == g_approval_prompted) return;
+  g_approval_prompted = snapshot.approval_id;
+  std::string details = snapshot.approval_summary;
+  if (!snapshot.approval_command.empty()) {
+    if (!details.empty()) details += "\n\n";
+    details += snapshot.approval_command;
+  }
+  details += "\n\nIf you do not answer before the timeout, the action is denied.";
+  const int answer = MessageBoxW(
+      g_window, wide_text(details).c_str(), L"Approve this action?",
+      MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+  const bool approved = answer == IDYES;
+  const std::string id = snapshot.approval_id;
+  std::thread([id, approved] {
+    if (g_client == nullptr) return;
+    Json body = Json::object();
+    body["id"] = id;
+    body["approved"] = approved;
+    std::string error;
+    g_client->post("/api/approval", body, &error, 15);
+    auto done = std::make_unique<ActionDone>();
+    done->status = error.empty()
+                       ? (approved ? "Action approved" : "Action denied")
+                       : "Approval failed: " + error;
+    if (!g_closing.load() && g_window != nullptr) {
+      PostMessageW(g_window, kMsgActionDone, 0,
+                   reinterpret_cast<LPARAM>(done.release()));
+    }
+  }).detach();
 }
 
 void poll_state() {
@@ -397,6 +441,9 @@ void poll_state() {
     snapshot->show_use = tab == kIdCompute && !snapshot->peer_names.empty();
     snapshot->show_stop = tab == kIdCompute && !text_of(compute["route"]).empty();
     snapshot->show_return = tab == kIdModel && !text_of(model["current"]["compute_peer"]).empty();
+    snapshot->approval_id = text_of(state["approval"]["id"]);
+    snapshot->approval_summary = text_of(state["approval"]["summary"]);
+    snapshot->approval_command = text_of(state["approval"]["command"]);
     post_snapshot(std::move(snapshot));
     g_polling.store(false);
   }).detach();
@@ -633,6 +680,7 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         }
       }
       show_compute_controls(*snapshot);
+      maybe_prompt_approval(*snapshot);
       return 0;
     }
     case kMsgChatDone: {

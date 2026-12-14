@@ -10,6 +10,7 @@
 #endif
 
 #include "ps5h/net.h"
+#include "ps5h/permissions.h"
 
 #include <cassert>
 #include <chrono>
@@ -209,6 +210,13 @@ int child_server(int port, int discovery_port, const std::string& token,
   server.model = "stub";
   server.policy = policy;
   server.context_chars = 8000;
+  PermissionSettings permission_settings;
+  permission_settings.workspace = "/tmp";
+  permission_settings.mode = SandboxMode::WorkspaceWrite;
+  permission_settings.approvals = ApprovalPolicy::Smart;
+  permission_settings.network = false;
+  permission_settings.interactive = false;
+  server.permissions = std::make_shared<PermissionManager>(permission_settings);
   server.native_desktop = native_desktop;
   server.http = http;
   server.share_compute = true;
@@ -300,10 +308,23 @@ int main() {
   assert(page.find("200 OK") != std::string::npos);
   const std::string page_body = body_of(page);
   assert(page_body.find("PS5 Harness") != std::string::npos);
+  assert(page_body.find("font-family:\"PS5 UI\"") != std::string::npos);
+  assert(page_body.find("data:font/woff2;base64,") != std::string::npos);
+  assert(page.find("font-src 'self' data:") != std::string::npos);
   // The workspace carries a keyboard/controller/touchpad/dictation input layer.
   assert(page_body.find("id=\"osk\"") != std::string::npos);
   assert(page_body.find("id=\"mic-button\"") != std::string::npos);
   assert(page_body.find("id=\"input-pill\"") != std::string::npos);
+  // The composer has quick model and effort menus; the question-mark button
+  // moved to the input pill so the composer keeps one actions row.
+  assert(page_body.find("id=\"input-help-button\"") == std::string::npos);
+  assert(page_body.find("id=\"model-menu-button\"") != std::string::npos);
+  assert(page_body.find("id=\"effort-menu-button\"") != std::string::npos);
+  assert(page_body.find("Reply budget") != std::string::npos);
+  assert(page_body.find("id=\"approval\"") != std::string::npos);
+  assert(page_body.find("id=\"approval-approve\"") != std::string::npos);
+  assert(page_body.find("id=\"approval-deny\"") != std::string::npos);
+  assert(page_body.find("/api/approval") != std::string::npos);
   assert(page_body.find("id=\"virtual-pointer\"") != std::string::npos);
   assert(page_body.find("navigator.getGamepads") != std::string::npos);
   assert(page_body.find("pad.touches") != std::string::npos);
@@ -420,6 +441,14 @@ int main() {
   assert(state_json["tools"].is_array());
   assert(state_json["context"]["limit"].as_number() == 8000);
   assert(state_json["home_tile"].is_object());
+  assert(state_json["sandbox"]["mode"].as_string() == "workspace-write");
+  assert(state_json["sandbox"]["approval_policy"].as_string() == "smart");
+  assert(state_json["sandbox"]["network"].as_bool(true) == false);
+  assert(!state_json["sandbox"]["backend"].as_string().empty());
+  const Json approval_state = Json::parse(
+      body_of(request(port, "GET", "/api/approval", token)));
+  assert(approval_state["ok"].as_bool(false));
+  assert(approval_state["pending"].is_null());
   assert(state_json["home_tile"]["title_id"].as_string() == "HARN00001");
   assert(state_json["home_tile"]["state"].as_string() == "pending");
   assert(state_json["home_tile"]["deeplink"].as_string() ==
