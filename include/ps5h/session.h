@@ -2,10 +2,17 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 #include "ps5h/agent.h"
 
 namespace ps5h {
+
+struct SessionSearchMatch {
+  std::size_t index = 0;
+  std::string role;
+  std::string snippet;
+};
 
 // A persistent conversation for the LAN UI. It owns the OpenAI-style message
 // array so tool calls and their results survive across user turns.
@@ -15,6 +22,7 @@ namespace ps5h {
 // the configured budget. The newest user turns are always kept verbatim.
 struct ChatSession {
   Json messages = Json::array();
+  std::string id;
   std::string system_prompt;
   std::size_t context_chars = 120000;
   std::size_t compactions = 0;
@@ -37,6 +45,15 @@ struct ChatSession {
   bool save(const std::string& path, std::string* error) const;
   bool load(const std::string& path, const std::string& default_prompt,
             std::string* error);
+
+  // Creates an independent copy with a new id. The source and the fork share
+  // no mutable state; the caller can save or run either session separately.
+  bool fork(ChatSession* out, std::string* error) const;
+
+  // Literal, case-sensitive search over message content. Results are capped at
+  // max_matches (1..200) and snippets are bounded to 200 bytes.
+  std::vector<SessionSearchMatch> search(const std::string& text,
+                                         std::size_t max_matches = 50) const;
 };
 
 }  // namespace ps5h

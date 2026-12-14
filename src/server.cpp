@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <cerrno>
 #include <cctype>
 #include <chrono>
@@ -74,6 +75,9 @@ struct Shared {
   const ActivityLog* activity = nullptr;
   LogFn log;
   std::mutex chat;
+  // Set by /api/chat/cancel and polled by the running agent. The stream sink is
+  // passed to run_turn directly, so two routes cannot share one sink.
+  std::atomic<bool> cancel_requested{false};
   // /api/chat holds `chat` for a whole turn. This flag lets the console
   // surface report a running turn without trying to take that lock.
   std::atomic<bool> busy{false};
@@ -251,6 +255,17 @@ void respond(net::Socket fd, int status, const std::string& type, const std::str
 
 void respond_json(net::Socket fd, int status, const Json& value) {
   respond(fd, status, "application/json; charset=utf-8", value.dump());
+}
+
+void respond_stream_start(net::Socket fd) {
+  send_all(fd,
+           "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n"
+           "Cache-Control: no-store\r\nConnection: close\r\n"
+           "X-Accel-Buffering: no\r\n\r\n");
+}
+
+bool send_event(net::Socket fd, const std::string& name, const Json& value) {
+  return send_all(fd, "event: " + name + "\ndata: " + value.dump() + "\n\n");
 }
 
 bool authorized(const Request& request, const std::string& token) {
@@ -773,7 +788,8 @@ ConsoleScreen console_screen(Shared& shared) {
 // caller writes its response, so a long turn never blocks the listener loop.
 // `origin` only changes the log line.
 Json run_turn(Shared* shared, const std::string& message,
-              const std::string& origin, int* status) {
+              const std::string& origin, int* status,
+              std::function<void(const std::string&)> stream_sink = {}) {
   auto failure = [status](int code, const std::string& text) {
     *status = code;
     Json body = Json::object();
@@ -794,9 +810,16 @@ Json run_turn(Shared* shared, const std::string& message,
   shared->log(origin + " (" + std::to_string(message.size()) + " bytes)");
   std::string answer;
   std::string turn_error;
-  const bool ok = shared->session->send(*shared->agent, message,
-                                        shared->agent_options, &answer,
-                                        &turn_error);
+  AgentOptions turn_options = shared->agent_options;
+  turn_options.cancel = [shared]() { return shared->cancel_requested.load(); };
+  if (stream_sink) turn_options.on_stream = std::move(stream_sink);
+  shared->cancel_requested.store(false);
+  const bool ok = shared->session->send(*shared->agent, message, turn_options,
+                                        &answer, &turn_error);
+  if (!ok && turn_error.empty() &&
+      shared->session->last_stats.cancelled) {
+    turn_error = "turn cancelled by the user";
+  }
   std::string save_error;
   if (!shared->session->save(shared->options.session_path, &save_error)) {
     shared->log("session save failed: " + save_error);
@@ -1848,6 +1871,383 @@ void handle_connection(net::Socket fd, Shared* shared) {
       body["ok"] = true;
       respond_json(fd, 200, body);
     }
+    net::close_socket(fd);
+    return;
+  }
+
+  if (path == "/api/chat/cancel") {
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+    } else {
+      shared->cancel_requested.store(true);
+      Json body = Json::object();
+      body["ok"] = true;
+      body["cancelled"] = true;
+      respond_json(fd, 200, body);
+    }
+    net::close_socket(fd);
+    return;
+  }
+
+  if (path == "/api/chat/stream") {
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    Json input;
+    try {
+      input = Json::parse(request.body);
+    } catch (const JsonError& failure) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = std::string("invalid JSON: ") + failure.what();
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    const std::string message = input["message"].as_string();
+    if (message.empty() || message.size() > kMaxMessageChars) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "message must be 1..32768 bytes";
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    respond_stream_start(fd);
+    send_event(fd, "start", Json::object());
+    int status = 200;
+    const Json body = run_turn(
+        shared, message, "ui stream turn", &status,
+        [shared, fd](const std::string& delta) {
+          Json event = Json::object();
+          event["text"] = delta;
+          if (!send_event(fd, "delta", event)) {
+            shared->cancel_requested.store(true);
+          }
+        });
+    send_event(fd, "done", body);
+    net::close_socket(fd);
+    return;
+  }
+
+  if (path == "/api/checkpoints") {
+    if (!shared->options.checkpoints) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "checkpoints are unavailable";
+      respond_json(fd, 503, body);
+      net::close_socket(fd);
+      return;
+    }
+    if (request.method == "GET") {
+      std::vector<CheckpointInfo> list;
+      std::string error;
+      if (!shared->options.checkpoints->list(&list, &error)) {
+        Json body = Json::object();
+        body["ok"] = false;
+        body["error"] = error;
+        respond_json(fd, 500, body);
+      } else {
+        Json body = Json::object();
+        body["ok"] = true;
+        Json items = Json::array();
+        for (const CheckpointInfo& info : list) {
+          Json item = Json::object();
+          item["id"] = info.id;
+          item["created_at"] = info.created_at;
+          item["files"] = static_cast<long long>(info.files);
+          item["bytes"] = static_cast<long long>(info.bytes);
+          items.push_back(std::move(item));
+        }
+        body["checkpoints"] = items;
+        respond_json(fd, 200, body);
+      }
+      net::close_socket(fd);
+      return;
+    }
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    if (!shared->options.permissions) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "permission layer unavailable";
+      respond_json(fd, 503, body);
+      net::close_socket(fd);
+      return;
+    }
+    const ApprovalDecision decision =
+        shared->options.permissions->authorize_tool("checkpoint_create", Json::object());
+    if (!decision.allowed) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "tool error: " + decision.reason;
+      respond_json(fd, 403, body);
+      net::close_socket(fd);
+      return;
+    }
+    std::unique_lock<std::mutex> lock(shared->chat, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "a turn is already running";
+      respond_json(fd, 409, body);
+      net::close_socket(fd);
+      return;
+    }
+    std::string id;
+    std::string error;
+    Json body = Json::object();
+    if (!shared->options.checkpoints->create(&id, &error)) {
+      body["ok"] = false;
+      body["error"] = error;
+      respond_json(fd, 500, body);
+    } else {
+      body["ok"] = true;
+      body["id"] = id;
+      respond_json(fd, 200, body);
+    }
+    net::close_socket(fd);
+    return;
+  }
+
+  if (path == "/api/checkpoints/diff") {
+    if (!shared->options.checkpoints) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "checkpoints are unavailable";
+      respond_json(fd, 503, body);
+      net::close_socket(fd);
+      return;
+    }
+    if (request.method != "GET") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    CheckpointDiff diff;
+    std::string error;
+    const std::string id = query_value(request.target, "id");
+    if (!shared->options.checkpoints->diff(id, &diff, &error)) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = error;
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    auto rows = [](const std::vector<CheckpointEntry>& entries) {
+      Json out = Json::array();
+      for (const CheckpointEntry& entry : entries) {
+        Json item = Json::object();
+        item["path"] = entry.path;
+        item["before_bytes"] = static_cast<long long>(entry.before_bytes);
+        item["after_bytes"] = static_cast<long long>(entry.after_bytes);
+        out.push_back(std::move(item));
+      }
+      return out;
+    };
+    Json body = Json::object();
+    body["ok"] = true;
+    body["id"] = id;
+    body["added"] = rows(diff.added);
+    body["changed"] = rows(diff.changed);
+    body["deleted"] = rows(diff.deleted);
+    body["truncated"] = diff.truncated;
+    respond_json(fd, 200, body);
+    net::close_socket(fd);
+    return;
+  }
+
+  if (path == "/api/checkpoints/rewind") {
+    if (!shared->options.checkpoints) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "checkpoints are unavailable";
+      respond_json(fd, 503, body);
+      net::close_socket(fd);
+      return;
+    }
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    if (!shared->options.permissions) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "permission layer unavailable";
+      respond_json(fd, 503, body);
+      net::close_socket(fd);
+      return;
+    }
+    Json input;
+    try {
+      input = Json::parse(request.body);
+    } catch (const JsonError& failure) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = std::string("invalid JSON: ") + failure.what();
+      respond_json(fd, 400, body);
+      net::close_socket(fd);
+      return;
+    }
+    const std::string id = input["id"].as_string();
+    const ApprovalDecision decision = shared->options.permissions->authorize_tool(
+        "checkpoint_rewind", input);
+    if (!decision.allowed) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "tool error: " + decision.reason;
+      respond_json(fd, 403, body);
+      net::close_socket(fd);
+      return;
+    }
+    std::unique_lock<std::mutex> lock(shared->chat, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "a turn is already running";
+      respond_json(fd, 409, body);
+      net::close_socket(fd);
+      return;
+    }
+    std::string error;
+    Json body = Json::object();
+    if (!shared->options.checkpoints->rewind(id, &error)) {
+      body["ok"] = false;
+      body["error"] = error;
+      respond_json(fd, 400, body);
+    } else {
+      body["ok"] = true;
+      body["id"] = id;
+      respond_json(fd, 200, body);
+    }
+    net::close_socket(fd);
+    return;
+  }
+
+  if (path == "/api/session/fork") {
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    if (!shared->options.permissions) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "permission layer unavailable";
+      respond_json(fd, 503, body);
+      net::close_socket(fd);
+      return;
+    }
+    const ApprovalDecision decision =
+        shared->options.permissions->authorize_tool("session_fork", Json::object());
+    if (!decision.allowed) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "tool error: " + decision.reason;
+      respond_json(fd, 403, body);
+      net::close_socket(fd);
+      return;
+    }
+    std::unique_lock<std::mutex> lock(shared->chat, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "a turn is already running";
+      respond_json(fd, 409, body);
+      net::close_socket(fd);
+      return;
+    }
+    ChatSession child;
+    std::string error;
+    if (!shared->session->fork(&child, &error)) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = error;
+      respond_json(fd, 500, body);
+      net::close_socket(fd);
+      return;
+    }
+    std::string base = shared->options.session_path;
+    if (base.empty()) base = ".ps5h-session";
+    const std::string path = base + ".fork-" + child.id + ".json";
+    if (!child.save(path, &error)) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = error;
+      respond_json(fd, 500, body);
+      net::close_socket(fd);
+      return;
+    }
+    *shared->session = std::move(child);
+    shared->options.session_path = path;
+    refresh_metadata(shared);
+    Json body = Json::object();
+    body["ok"] = true;
+    body["id"] = shared->session->id;
+    body["path"] = path;
+    body["messages"] = static_cast<long long>(shared->session->message_count());
+    respond_json(fd, 200, body);
+    net::close_socket(fd);
+    return;
+  }
+
+  if (path == "/api/session/search") {
+    if (request.method != "GET") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    std::string query = query_value(request.target, "q");
+    std::string decoded;
+    for (std::size_t i = 0; i < query.size(); ++i) {
+      if (query[i] == '%' && i + 2 < query.size()) {
+        const auto digit = [](char c) -> int {
+          if (c >= '0' && c <= '9') return c - '0';
+          if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+          if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+          return -1;
+        };
+        const int high = digit(query[i + 1]);
+        const int low = digit(query[i + 2]);
+        if (high >= 0 && low >= 0) {
+          decoded.push_back(static_cast<char>(high * 16 + low));
+          i += 2;
+          continue;
+        }
+      }
+      decoded.push_back(query[i] == '+' ? ' ' : query[i]);
+    }
+    std::unique_lock<std::mutex> lock(shared->chat, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = "a turn is already running";
+      respond_json(fd, 409, body);
+      net::close_socket(fd);
+      return;
+    }
+    const std::vector<SessionSearchMatch> matches =
+        shared->session->search(decoded, 50);
+    Json rows = Json::array();
+    for (const SessionSearchMatch& match : matches) {
+      Json row = Json::object();
+      row["index"] = static_cast<long long>(match.index);
+      row["role"] = match.role;
+      row["snippet"] = match.snippet;
+      rows.push_back(std::move(row));
+    }
+    Json body = Json::object();
+    body["ok"] = true;
+    body["query"] = decoded;
+    body["matches"] = rows;
+    respond_json(fd, 200, body);
     net::close_socket(fd);
     return;
   }

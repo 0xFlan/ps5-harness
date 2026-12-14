@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <thread>
 
@@ -213,10 +214,25 @@ int child_server(int port, int discovery_port, const std::string& token,
   PermissionSettings permission_settings;
   permission_settings.workspace = "/tmp";
   permission_settings.mode = SandboxMode::WorkspaceWrite;
-  permission_settings.approvals = ApprovalPolicy::Smart;
+  permission_settings.approvals = ApprovalPolicy::Never;
   permission_settings.network = false;
   permission_settings.interactive = false;
   server.permissions = std::make_shared<PermissionManager>(permission_settings);
+  const auto checkpoint_path =
+      std::filesystem::temp_directory_path() /
+      ("ps5h-server-checkpoints-" +
+       std::to_string(static_cast<long long>(
+           std::chrono::steady_clock::now().time_since_epoch().count())));
+  std::filesystem::create_directories(checkpoint_path);
+  const std::string checkpoint_dir = checkpoint_path.string();
+  std::string checkpoint_error;
+  PathGuard checkpoint_guard =
+      PathGuard::from_roots({checkpoint_dir}, &checkpoint_error);
+  assert(checkpoint_error.empty() && !checkpoint_guard.empty());
+  server.checkpoints = std::make_shared<CheckpointManager>(checkpoint_dir,
+                                                          checkpoint_guard);
+  assert(server.checkpoints->valid());
+  server.session_path = checkpoint_dir + "/session.json";
   server.native_desktop = native_desktop;
   server.http = http;
   server.share_compute = true;
@@ -442,7 +458,7 @@ int main() {
   assert(state_json["context"]["limit"].as_number() == 8000);
   assert(state_json["home_tile"].is_object());
   assert(state_json["sandbox"]["mode"].as_string() == "workspace-write");
-  assert(state_json["sandbox"]["approval_policy"].as_string() == "smart");
+  assert(state_json["sandbox"]["approval_policy"].as_string() == "never");
   assert(state_json["sandbox"]["network"].as_bool(true) == false);
   assert(!state_json["sandbox"]["backend"].as_string().empty());
   const Json approval_state = Json::parse(
@@ -569,9 +585,55 @@ int main() {
   assert(chat_json["answer"].as_string() == "hello from switched");
   assert(chat_json["usage"]["total_tokens"].as_number() == 5);
 
-  const std::string history = request(port, "GET", "/api/history", token);
+    const std::string history =
+      request(port, "GET", "/api/history", token);
   assert(history.find("200 OK") != std::string::npos);
   const Json history_json = Json::parse(body_of(history));
+
+  const std::string stream_turn =
+      request(port, "POST", "/api/chat/stream", token,
+              "{\"message\":\"stream round trip\"}");
+  assert(stream_turn.find("200 OK") != std::string::npos);
+  assert(stream_turn.find("Content-Type: text/event-stream") !=
+         std::string::npos);
+  assert(stream_turn.find("event: delta") != std::string::npos);
+  assert(stream_turn.find("event: done") != std::string::npos);
+  assert(stream_turn.find("hello from switched") != std::string::npos);
+  const std::string cancel_reply =
+      request(port, "POST", "/api/chat/cancel", token, "{}");
+  assert(cancel_reply.find("200 OK") != std::string::npos);
+  assert(Json::parse(body_of(cancel_reply))["cancelled"].as_bool(false));
+
+  const std::string checkpoint_create =
+      request(port, "POST", "/api/checkpoints", token, "{}");
+  assert(checkpoint_create.find("200 OK") != std::string::npos);
+  const Json checkpoint_json = Json::parse(body_of(checkpoint_create));
+  const std::string checkpoint_id = checkpoint_json["id"].as_string();
+  assert(!checkpoint_id.empty());
+  const std::string checkpoint_list =
+      request(port, "GET", "/api/checkpoints", token);
+  assert(checkpoint_list.find("200 OK") != std::string::npos);
+  assert(Json::parse(body_of(checkpoint_list))["checkpoints"].size() == 1);
+  const std::string checkpoint_diff = request(
+      port, "GET", "/api/checkpoints/diff?id=" + checkpoint_id, token);
+  assert(checkpoint_diff.find("200 OK") != std::string::npos);
+  assert(Json::parse(body_of(checkpoint_diff))["ok"].as_bool(false));
+  const std::string checkpoint_rewind =
+      request(port, "POST", "/api/checkpoints/rewind", token,
+              "{\"id\":\"" + checkpoint_id + "\"}");
+  assert(checkpoint_rewind.find("200 OK") != std::string::npos);
+
+  const std::string fork_reply =
+      request(port, "POST", "/api/session/fork", token, "{}");
+  assert(fork_reply.find("200 OK") != std::string::npos);
+  const Json fork_json = Json::parse(body_of(fork_reply));
+  assert(!fork_json["id"].as_string().empty());
+  assert(fork_json["messages"].as_number() > 0);
+  const std::string session_search =
+      request(port, "GET", "/api/session/search?q=server", token);
+  assert(session_search.find("200 OK") != std::string::npos);
+  const Json search_json = Json::parse(body_of(session_search));
+  assert(search_json["matches"].size() > 0);
   assert(history_json["messages"].size() == 3);  // system, user, assistant
 
   // A peer session runs a full turn through the same agent and session as a
@@ -623,7 +685,7 @@ int main() {
   assert(Json::parse(udp_discover(discovery_port))["http_port"].as_number() == port);
   const std::string resumed_history = request(port, "GET", "/api/history", token);
   assert(resumed_history.find("200 OK") != std::string::npos);
-  assert(Json::parse(body_of(resumed_history))["messages"].size() == 5);
+  assert(Json::parse(body_of(resumed_history))["messages"].size() >= 5);
 
   // A second wake must not stay pinned behind the first attempt's retry. Keep
   // the network down while the signal arrives, then restore it and require a

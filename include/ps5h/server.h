@@ -6,6 +6,7 @@
 #include <string>
 
 #include "ps5h/agent.h"
+#include "ps5h/checkpoint.h"
 #include "ps5h/federation.h"
 #include "ps5h/home_tile.h"
 #include "ps5h/session.h"
@@ -51,6 +52,9 @@ struct ServerOptions {
   // Shared sandbox and approval policy. The browser approval endpoint resolves
   // the same broker the agent waits on.
   std::shared_ptr<PermissionManager> permissions;
+  // Workspace snapshots and rewind. Null disables the checkpoint routes and
+  // tools; the agent still runs normally.
+  std::shared_ptr<CheckpointManager> checkpoints;
   // Used only for the local ShadowMountPlus registration API and the embedded
   // home-screen tile. It is empty in tests that do not need a network client.
   HttpFn http;

@@ -30,10 +30,14 @@ constexpr int kIdPeers = 108;
 constexpr int kIdUse = 109;
 constexpr int kIdStop = 110;
 constexpr int kIdReturn = 111;
+constexpr int kIdCancelChat = 112;
+constexpr int kIdForkSession = 113;
+constexpr int kIdCheckpoint = 114;
 constexpr UINT kPollTimer = 1;
 constexpr UINT kMsgSnapshot = WM_APP + 1;
 constexpr UINT kMsgChatDone = WM_APP + 2;
 constexpr UINT kMsgActionDone = WM_APP + 3;
+constexpr UINT kMsgChatDelta = WM_APP + 4;
 
 DesktopClient* g_client = nullptr;
 std::unique_ptr<DesktopClient> g_client_owner;
@@ -42,6 +46,7 @@ HWND g_status = nullptr;
 HWND g_transcript = nullptr;
 HWND g_input = nullptr;
 HWND g_send = nullptr;
+HWND g_cancel_chat = nullptr;
 HWND g_panel = nullptr;
 HWND g_peers = nullptr;
 HWND g_use = nullptr;
@@ -53,12 +58,13 @@ HBRUSH g_panel_brush = nullptr;
 WNDPROC g_input_proc = nullptr;
 std::atomic<bool> g_polling{false};
 std::atomic<bool> g_chat_running{false};
+std::atomic<bool> g_chat_streamed{false};
 std::atomic<bool> g_closing{false};
 std::atomic<int> g_tab{kIdWorkspace};
 std::vector<std::string> g_peer_names;
 std::string g_approval_prompted;
 
-enum class Action { NewSession, Refresh, UseSelected, StopCompute };
+enum class Action { NewSession, Refresh, UseSelected, StopCompute, ForkSession, Checkpoint };
 
 struct Snapshot {
   int tab = kIdWorkspace;
@@ -472,6 +478,12 @@ void start_action(Action action) {
     } else if (action == Action::StopCompute) {
       g_client->stop_compute(&error);
       status = error.empty() ? "Returned to the configured model" : "Stop failed: " + error;
+    } else if (action == Action::ForkSession) {
+      const Json reply = g_client->fork_session(&error);
+      status = error.empty() ? "Forked session " + text_of(reply["id"]) : "Fork failed: " + error;
+    } else if (action == Action::Checkpoint) {
+      const Json reply = g_client->checkpoint(&error);
+      status = error.empty() ? "Checkpoint " + text_of(reply["id"]) : "Checkpoint failed: " + error;
     } else {
       status = "Refreshed";
     }
@@ -492,12 +504,23 @@ void start_chat() {
     return;
   }
   set_window_text(g_input, "");
-  append_transcript("You\n" + message + "\n\n");
+  append_transcript("You\n" + message + "\n\nHarness\n");
+  g_chat_streamed.store(false);
   EnableWindow(g_send, FALSE);
+  EnableWindow(g_cancel_chat, TRUE);
   set_window_text(g_status, "Harness is working...");
   std::thread([message] {
     auto done = std::make_unique<ChatDone>();
-    const Json result = g_client->chat(message, &done->error);
+    const Json result = g_client->chat_stream(
+        message,
+        [](const std::string& delta) {
+          g_chat_streamed.store(true);
+          if (!g_closing.load() && g_window != nullptr) {
+            PostMessageW(g_window, kMsgChatDelta, 0,
+                         reinterpret_cast<LPARAM>(new std::string(delta)));
+          }
+        },
+        &done->error);
     if (done->error.empty()) done->answer = text_of(result["answer"], "(no answer)");
     if (!g_closing.load() && g_window != nullptr) {
       PostMessageW(g_window, kMsgChatDone, 0,
@@ -539,14 +562,22 @@ void layout(HWND hwnd) {
     MoveWindow(GetDlgItem(hwnd, id), 14, y, sidebar - 28, 34, TRUE);
     y += 38;
   }
+  y += 8;
+  MoveWindow(GetDlgItem(hwnd, kIdForkSession), 14, y, sidebar - 28, 32, TRUE);
+  y += 36;
+  MoveWindow(GetDlgItem(hwnd, kIdCheckpoint), 14, y, sidebar - 28, 32, TRUE);
 
   const int left = sidebar + 22;
   const int right = width - inspector - 22;
   MoveWindow(g_status, left, 18, right - left, 24, TRUE);
   const int input_height = 40;
   const int send_width = 88;
+  const int cancel_width = 78;
   MoveWindow(g_transcript, left, 52, right - left, height - 52 - input_height - 22, TRUE);
-  MoveWindow(g_input, left, height - input_height - 14, right - left - send_width - 10, input_height, TRUE);
+  MoveWindow(g_input, left, height - input_height - 14,
+             right - left - send_width - cancel_width - 16, input_height, TRUE);
+  MoveWindow(g_cancel_chat, right - send_width - cancel_width - 8,
+             height - input_height - 14, cancel_width, input_height, TRUE);
   MoveWindow(g_send, right - send_width, height - input_height - 14, send_width, input_height, TRUE);
 
   const int panel_left = width - inspector + 14;
@@ -591,6 +622,8 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         return make(L"BUTTON", label, BS_PUSHBUTTON, 0, id);
       };
       button(L"+ New session", kIdNewSession);
+      button(L"Fork session", kIdForkSession);
+      button(L"Checkpoint", kIdCheckpoint);
       button(L"Workspace", kIdWorkspace);
       button(L"Activity", kIdActivity);
       button(L"Tools", kIdTools);
@@ -606,6 +639,8 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                           WS_EX_CLIENTEDGE, 2003);
       g_input = make(L"EDIT", L"", ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 2004);
       g_send = make(L"BUTTON", L"Send", BS_DEFPUSHBUTTON, 0, kIdSend);
+      g_cancel_chat = make(L"BUTTON", L"Stop turn", BS_PUSHBUTTON, 0, kIdCancelChat);
+      EnableWindow(g_cancel_chat, FALSE);
       g_panel = make(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                      WS_EX_CLIENTEDGE, 2005);
       g_peers = make(L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY, WS_EX_CLIENTEDGE, kIdPeers);
@@ -635,7 +670,14 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     case WM_COMMAND: {
       const int id = LOWORD(wparam);
       if (id == kIdSend) start_chat();
+      else if (id == kIdCancelChat) {
+        std::string error;
+        g_client->cancel_chat(&error);
+        set_window_text(g_status, error.empty() ? "Cancelling..." : error);
+      }
       else if (id == kIdNewSession) start_action(Action::NewSession);
+      else if (id == kIdForkSession) start_action(Action::ForkSession);
+      else if (id == kIdCheckpoint) start_action(Action::Checkpoint);
       else if (id == kIdRefresh) poll_state();
       else if (id == kIdWorkspace) select_tab(kIdWorkspace);
       else if (id == kIdActivity) select_tab(kIdActivity);
@@ -683,13 +725,23 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
       maybe_prompt_approval(*snapshot);
       return 0;
     }
+    case kMsgChatDelta: {
+      std::unique_ptr<std::string> delta(reinterpret_cast<std::string*>(lparam));
+      if (delta) append_transcript(*delta);
+      return 0;
+    }
     case kMsgChatDone: {
       std::unique_ptr<ChatDone> done(reinterpret_cast<ChatDone*>(lparam));
       g_chat_running.store(false);
       EnableWindow(g_send, TRUE);
+      EnableWindow(g_cancel_chat, FALSE);
       if (!done) return 0;
-      append_transcript(done->error.empty() ? "Harness\n" + done->answer + "\n\n"
-                                           : "Error\n" + done->error + "\n\n");
+      if (done->error.empty()) {
+        if (!g_chat_streamed.load()) append_transcript(done->answer + "\n\n");
+        else append_transcript("\n\n");
+      } else {
+        append_transcript("Error\n" + done->error + "\n\n");
+      }
       set_window_text(g_status, done->error.empty() ? "Ready" : "Turn failed");
       poll_state();
       return 0;

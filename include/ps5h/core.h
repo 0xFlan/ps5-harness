@@ -45,12 +45,20 @@ struct HttpRequest {
   std::size_t max_body_bytes = 4u * 1024u * 1024u;
   long timeout_seconds = 60;
   bool follow_redirects = false;
+  // Optional live sink for a streaming response. The full body is still kept in
+  // HttpResponse.body so a provider that ignores stream=true can fall back to
+  // ordinary JSON parsing. A throwing sink aborts the transfer.
+  std::function<void(const std::string&)> on_chunk;
+  // Optional cooperative cancellation check. The HTTP client polls it while
+  // curl is transferring and the agent polls it between tool calls.
+  std::function<bool()> should_cancel;
 };
 
 struct HttpResponse {
   long status = 0;
   std::string body;
   std::string error;
+  bool cancelled = false;
 
   bool ok() const { return error.empty() && status >= 200 && status < 300; }
 };

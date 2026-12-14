@@ -180,6 +180,12 @@ void test_network_tools_follow_policy() {
       "http_get", Json::parse("{\"url\":\"https://example.com\"}"));
   assert(!blocked.allowed);
   assert(blocked.reason.find("network is disabled") != std::string::npos);
+  for (const char* name : {"web_search", "browser_open", "browser_find",
+                           "browser_links", "media_transcribe", "media_vision"}) {
+    const ApprovalDecision gate = offline.authorize_tool(name, Json::object());
+    assert(!gate.allowed);
+    assert(gate.reason.find("network is disabled") != std::string::npos);
+  }
 
   settings.network = true;
   settings.mode = SandboxMode::ReadOnly;
@@ -190,6 +196,9 @@ void test_network_tools_follow_policy() {
   assert(!online.authorize_tool(
               "download", Json::parse("{\"url\":\"https://example.com\"}"))
               .allowed);
+  assert(!online.authorize_tool("checkpoint_create", Json::object()).allowed);
+  assert(!online.authorize_tool("checkpoint_rewind", Json::object()).allowed);
+  assert(!online.authorize_tool("session_fork", Json::object()).allowed);
 }
 
 void test_denied_and_timed_out_approvals() {
@@ -432,6 +441,24 @@ void test_full_access_network() {
 #endif
 }
 
+#if defined(_WIN32)
+void test_windows_permissions_only_shell() {
+  const std::string root = temp_dir();
+  const std::string workspace = root + "/ws";
+  std::filesystem::create_directories(workspace);
+  PermissionSettings settings =
+      settings_for(workspace, SandboxMode::WorkspaceWrite, false);
+  settings.allow_unsandboxed_shell = true;
+  PermissionManager permissions(settings);
+  const Json result = permissions.run_shell("echo fallback", workspace, 10);
+  assert(result["ok"].as_bool(false));
+  assert(result["sandbox"].as_string() == "permissions-only");
+  assert(result["unsandboxed"].as_bool(false));
+  assert(result["output"].as_string().find("fallback") != std::string::npos);
+  std::filesystem::remove_all(root);
+}
+#endif
+
 }  // namespace
 
 int main() {
@@ -444,6 +471,9 @@ int main() {
   test_agent_denied_approval_does_not_execute();
   test_agent_timed_out_approval_does_not_execute();
   test_full_access_network();
+#if defined(_WIN32)
+  test_windows_permissions_only_shell();
+#endif
   std::printf("permissions_test: ok\n");
   return 0;
 }

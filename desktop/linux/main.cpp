@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 #include <utility>
@@ -30,6 +31,7 @@ struct App {
   GtkWidget* transcript = nullptr;
   GtkWidget* entry = nullptr;
   GtkWidget* send = nullptr;
+  GtkWidget* cancel = nullptr;
   GtkWidget* notebook = nullptr;
   GtkWidget* activity = nullptr;
   GtkWidget* tools = nullptr;
@@ -400,15 +402,29 @@ gboolean poll_tick(gpointer data) {
 struct ChatResult {
   App* app;
   bool ok;
+  bool streamed;
   std::string answer;
   std::string error;
 };
+
+struct ChatDelta {
+  App* app;
+  std::string text;
+};
+
+gboolean deliver_delta(gpointer raw) {
+  auto* delta = static_cast<ChatDelta*>(raw);
+  append_view(delta->app->transcript, delta->text);
+  delete delta;
+  return G_SOURCE_REMOVE;
+}
 
 gboolean deliver_chat(gpointer raw) {
   auto* result = static_cast<ChatResult*>(raw);
   App* app = result->app;
   if (result->ok) {
-    append_message(app, "Harness", result->answer);
+    if (result->streamed) append_view(app->transcript, "\n\n");
+    else append_message(app, "Harness", result->answer);
     set_status(app, std::string("Connected to workspace  ·  ") + app->model_name);
   } else {
     append_message(app, "Error", result->error);
@@ -416,6 +432,7 @@ gboolean deliver_chat(gpointer raw) {
   }
   app->chat_busy.store(false);
   gtk_widget_set_sensitive(app->send, TRUE);
+  gtk_widget_set_sensitive(app->cancel, FALSE);
   gtk_widget_set_sensitive(app->entry, TRUE);
   start_poll(app);
   delete result;
@@ -434,14 +451,23 @@ void send_message(App* app) {
   }
   gtk_entry_set_text(GTK_ENTRY(app->entry), "");
   gtk_widget_set_sensitive(app->send, FALSE);
+  gtk_widget_set_sensitive(app->cancel, TRUE);
   gtk_widget_set_sensitive(app->entry, FALSE);
   append_message(app, "You", message);
+  append_message(app, "Harness", "");
   set_status(app, "Harness is working...");
-  std::thread([app, message]() {
+  auto streamed = std::make_shared<std::atomic<bool>>(false);
+  std::thread([app, message, streamed]() {
     std::string error;
-    Json response = app->client->chat(message, &error);
+    Json response = app->client->chat_stream(
+        message,
+        [app, streamed](const std::string& delta) {
+          streamed->store(true);
+          g_idle_add(deliver_delta, new ChatDelta{app, delta});
+        },
+        &error);
     auto* result = new ChatResult{app, error.empty() && response["ok"].as_bool(false),
-                                  response["answer"].as_string(), error};
+                                  streamed->load(), response["answer"].as_string(), error};
     if (!result->ok && result->error.empty()) {
       result->error = response["error"].as_string("the turn did not complete");
     }
@@ -495,6 +521,30 @@ void run_reset(App* app) {
         return G_SOURCE_REMOVE;
       }, result);
     }
+  }).detach();
+}
+
+void run_fork(App* app) {
+  set_status(app, "Forking the session...");
+  std::thread([app]() {
+    std::string error;
+    const Json reply = app->client->fork_session(&error);
+    auto* result = new ActionResult{
+        app, error.empty(),
+        error.empty() ? "Forked session " + text(reply, "id") : error};
+    g_idle_add(deliver_action, result);
+  }).detach();
+}
+
+void run_checkpoint(App* app) {
+  set_status(app, "Saving a checkpoint...");
+  std::thread([app]() {
+    std::string error;
+    const Json reply = app->client->checkpoint(&error);
+    auto* result = new ActionResult{
+        app, error.empty(),
+        error.empty() ? "Checkpoint " + text(reply, "id") : error};
+    g_idle_add(deliver_action, result);
   }).detach();
 }
 
@@ -606,6 +656,18 @@ void build_ui(App* app) {
   }), app);
   gtk_box_pack_start(GTK_BOX(sidebar), new_session, FALSE, FALSE, 16);
 
+  GtkWidget* fork = button("Fork session");
+  g_signal_connect(fork, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+    run_fork(static_cast<App*>(data));
+  }), app);
+  gtk_box_pack_start(GTK_BOX(sidebar), fork, FALSE, FALSE, 0);
+
+  GtkWidget* checkpoint = button("Checkpoint");
+  g_signal_connect(checkpoint, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+    run_checkpoint(static_cast<App*>(data));
+  }), app);
+  gtk_box_pack_start(GTK_BOX(sidebar), checkpoint, FALSE, FALSE, 0);
+
   GtkWidget* workspace = button("Workspace");
   g_signal_connect(workspace, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
     gtk_widget_grab_focus(static_cast<App*>(data)->entry);
@@ -680,6 +742,26 @@ void build_ui(App* app) {
   }), app);
   gtk_entry_set_activates_default(GTK_ENTRY(app->entry), TRUE);
   gtk_box_pack_start(GTK_BOX(composer), app->send, FALSE, FALSE, 0);
+  app->cancel = gtk_button_new_with_label("Stop turn");
+  gtk_widget_set_size_request(app->cancel, 92, 42);
+  gtk_widget_set_sensitive(app->cancel, FALSE);
+  g_signal_connect(app->cancel, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+    auto* app = static_cast<App*>(data);
+    std::thread([app]() {
+      std::string error;
+      app->client->cancel_chat(&error);
+      if (!error.empty()) {
+        struct CancelError { App* app; std::string message; };
+        g_idle_add(+[](gpointer raw) -> gboolean {
+          auto* failure = static_cast<CancelError*>(raw);
+          set_status(failure->app, failure->message, true);
+          delete failure;
+          return G_SOURCE_REMOVE;
+        }, new CancelError{app, error});
+      }
+    }).detach();
+  }), app);
+  gtk_box_pack_start(GTK_BOX(composer), app->cancel, FALSE, FALSE, 0);
 
   GtkWidget* inspector = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_name(inspector, "inspector");

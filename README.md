@@ -19,11 +19,21 @@ The harness runs on your machine. It has no project-operated backend.
 - **Work with real files.** List, read, search, write, edit, move and delete
   files inside the selected workspace.
 - **Run commands safely.** The shell uses the macOS Seatbelt sandbox or Linux
-  bubblewrap when available. PS5 supports an explicit unsandboxed mode.
+  bubblewrap when available. PS5, Windows and any host without a backend use
+  an explicit permissions-only fallback; the status says `unsandboxed`.
 - **Keep context.** Load `AGENTS.md`, `CLAUDE.md`, `.hermes.md`, `SOUL.md` and
   `.cursorrules`. Save project memory in `MEMORY.md` and `USER.md`.
-- **Add skills and MCP tools.** Load local skill folders and connect stdio MCP
-  servers with per-server tool filters.
+- **Add skills and MCP tools.** Load local skill folders and connect stdio or
+  HTTP MCP servers with per-server tool filters, auth headers and sampling.
+- **Stream and stop.** The browser workspace and the native apps stream
+  assistant text over SSE. Stop cancels the turn at the next model read or
+  before the next tool.
+- **Rewind and branch.** Save bounded workspace checkpoints, diff and rewind
+  them, fork the session and search the transcript.
+- **Search and browse.** Use `web_search`, `browser_open`, `browser_find` and
+  `browser_links` through the same network and URL policy as the shell.
+- **Use voice and vision.** Browser dictation fills the composer;
+  `media_transcribe` and `media_vision` read local audio and image files.
 - **Delegate work.** Run child agents, parallel swarms and ordered missions.
 - **Connect machines.** Link harness nodes on a LAN. Share an on-device model
   with linked peers.
@@ -89,9 +99,10 @@ The default policy is `never`. A prompt can come from the browser, the native
 desktop app or an interactive terminal. If no person can answer, the action is
 denied. A timeout also denies the action.
 
-Network is controlled per shell command. Use `--network` to turn it on,
-`--no-network` to turn it off, and `--network-allow` or `--network-deny` for
-domain rules. Domain matching includes subdomains.
+Network is controlled per shell command and per network tool. Use `--network`
+to turn it on, `--no-network` to turn it off, and `--network-allow` or
+`--network-deny` for domain rules. Domain matching includes subdomains. Web,
+media and MCP HTTP calls use the same network gate.
 
 ```bash
 ./build/harness --sandbox read-only --approvals manual
@@ -113,7 +124,7 @@ PS5H_SANDBOX=read-only PS5H_APPROVALS=manual ./build/harness
 | Network | `PS5H_NETWORK` | `network` |
 | Allow list | `PS5H_NETWORK_ALLOW` | `network_allow` |
 | Deny list | `PS5H_NETWORK_DENY` | `network_deny` |
-| Shell opt-in on PS5 | `PS5H_ALLOW_UNSANDBOXED_SHELL` | `allow_unsandboxed_shell` |
+| Permissions-only shell opt-in | `PS5H_ALLOW_UNSANDBOXED_SHELL` | `allow_unsandboxed_shell` |
 | Approval timeout | `PS5H_APPROVAL_TIMEOUT` | `approval_timeout` |
 
 The active mode and policy appear in the browser status line, the native status
@@ -153,6 +164,9 @@ cloud key and no second app. See [Run the model on the console](#run-the-model-o
 | System | `env_info`, `sysctl` |
 | Shell | `shell` |
 | Network | `http_get`, `download` |
+| Web | `web_search`, `browser_open`, `browser_find`, `browser_links` |
+| Media | `media_transcribe`, `media_vision` |
+| Checkpoints | `checkpoint_create`, `checkpoint_list`, `checkpoint_diff`, `checkpoint_rewind` |
 | Skills | `skill` |
 | Memory | `memory` |
 | Agents | `delegate`, `swarm` |
@@ -186,7 +200,7 @@ The registry lists exactly the tools available to the model.
 | `max_steps` | Tool steps per run. Default: 32. |
 | `delegation_max_depth` | Child depth. Zero disables delegation. |
 | `skills_dir` | Folder of skill packs. |
-| `mcp_servers` | stdio MCP servers and tool filters. |
+| `mcp_servers` | stdio or HTTP MCP servers, auth and tool filters. |
 | `share_compute` | Offer the local model to linked peers. |
 | `compute_peer` | Use a linked peer's shared model. |
 
@@ -215,9 +229,11 @@ The `memory` tool reads, searches, appends to and replaces `MEMORY.md` and
 A skill is a folder with a `SKILL.md` file. The model can list skills, load one
 and read its resources. Six built-in skill packs work on a fresh install.
 
-MCP servers use the stdio transport. Each server gets a startup handshake and a
+MCP servers use stdio or HTTP. Each server gets a startup handshake and a
 `tools/list` request. Tools appear as `mcp_<server>_<tool>`. Use
 `allowed_tools` and `denied_tools` to select tools. A denied name always wins.
+HTTP servers need network enabled at startup. Tool calls still pass the agent
+permission gate.
 
 ```json
 {
@@ -229,6 +245,14 @@ MCP servers use the stdio transport. Each server gets a startup handshake and a
       "allowed_tools": ["read_file", "search_files"],
       "denied_tools": ["delete_file"],
       "startup_timeout_ms": 10000,
+      "call_timeout_ms": 30000
+    },
+    {
+      "name": "remote",
+      "url": "https://mcp.example.com/rpc",
+      "auth_token_env": "MCP_TOKEN",
+      "headers": {"X-Client": "ps5-harness"},
+      "allowed_tools": ["search"],
       "call_timeout_ms": 30000
     }
   ]
@@ -285,7 +309,11 @@ uses the native toolkit for every screen.
 
 The browser workspace runs from `--serve`. It has a chat, activity log, tools,
 model panel, compute panel and input for keyboard, mouse, touch, game controller
-and browser dictation.
+and browser dictation. Assistant text streams as it arrives. Stop cancels the
+turn. Fork starts a new session from the current transcript. Checkpoint saves a
+workspace snapshot; the checkpoint tools list, diff and rewind it. The native
+apps use the same stream endpoint and have Stop turn, Fork and Checkpoint
+buttons.
 
 The page is token protected. Use a trusted network and a strong token.
 

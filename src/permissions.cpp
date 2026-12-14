@@ -166,6 +166,9 @@ bool contains_word(const std::vector<std::string>& words,
 bool network_tool(const std::string& name) {
   return name == "http_get" || name == "download" ||
          name == "peer_ask" || name == "peer_discover" ||
+         name == "web_search" || name == "browser_open" ||
+         name == "browser_find" || name == "browser_links" ||
+         name == "media_transcribe" || name == "media_vision" ||
          name.rfind("ep_", 0) == 0;
 }
 
@@ -176,7 +179,8 @@ bool read_only_write_tool(const std::string& name) {
          name == "memory" || name == "peer_ask" || name == "screen_press" ||
          name == "screen_type" || name == "screen_flow" ||
          name == "save_mount" || name == "save_patch" ||
-         name == "save_unmount";
+         name == "save_unmount" || name == "checkpoint_create" ||
+         name == "checkpoint_rewind" || name == "session_fork";
 }
 
 std::string host_from_url(const std::string& url) {
@@ -214,6 +218,11 @@ std::string cwd_refusal(const std::string& cwd, const std::string& workspace,
   return "cwd is outside the selected workspace";
 }
 
+std::string output_limit(const std::string& value, std::size_t limit) {
+  if (value.size() <= limit) return value;
+  return value.substr(0, limit) + "\n[output truncated]";
+}
+
 #if !defined(_WIN32)
 struct ChildResult {
   bool ok = false;
@@ -221,11 +230,6 @@ struct ChildResult {
   std::string output;
   std::string error;
 };
-
-std::string output_limit(const std::string& value, std::size_t limit) {
-  if (value.size() <= limit) return value;
-  return value.substr(0, limit) + "\n[output truncated]";
-}
 
 ChildResult run_child(const std::vector<std::string>& argv,
                       const std::string& cwd, const std::string& home,
@@ -418,12 +422,14 @@ std::string sandbox_backend_name() {
 #if defined(PS5H_PS5_TARGET)
   return "ps5-unsandboxed";
 #elif defined(_WIN32)
-  return "windows-refused";
+  return "windows-permissions-only";
 #elif defined(__APPLE__)
-  return executable("/usr/bin/sandbox-exec") ? "macos-seatbelt" : "macos-none";
+  return executable("/usr/bin/sandbox-exec") ? "macos-seatbelt"
+                                            : "macos-permissions-only";
 #elif defined(__linux__)
-  return has_executable("bwrap") && bwrap_usable() ? "linux-bubblewrap"
-                                                   : "linux-none";
+  return has_executable("bwrap") && bwrap_usable()
+             ? "linux-bubblewrap"
+             : "linux-permissions-only";
 #else
   return "host-none";
 #endif
@@ -447,7 +453,8 @@ bool is_destructive_tool_name(const std::string& name) {
   if (name == "shell") return true;
   if (name == "http_get") return false;
   if (name.rfind("mcp_", 0) == 0) return true;
-  return is_mutating_tool(name);
+  return is_mutating_tool(name) || name == "checkpoint_create" ||
+         name == "checkpoint_rewind" || name == "session_fork";
 }
 
 bool shell_command_is_risky(const std::string& command) {
@@ -551,11 +558,13 @@ bool PermissionManager::sandbox_confines() const {
 bool PermissionManager::shell_supported() const {
 #if defined(PS5H_PS5_TARGET)
   return settings_.allow_unsandboxed_shell;
-#elif defined(_WIN32)
-  return false;
 #else
   if (settings_.mode == SandboxMode::FullAccess) return true;
-  return sandbox_backend_available();
+  if (sandbox_backend_available()) return true;
+  // A host with no OS backend still gets a working shell when the person
+  // explicitly accepts the permissions-only fallback. Every command remains
+  // behind approvals and the network check; the status label says unsandboxed.
+  return settings_.allow_unsandboxed_shell;
 #endif
 }
 
@@ -884,26 +893,53 @@ Json PermissionManager::run_shell(const std::string& command,
   if (timeout_seconds > 3600) timeout_seconds = 3600;
 
 #if defined(_WIN32)
-  return blocked(
-      "shell is unavailable on Windows: no restricted-token sandbox is "
-      "implemented in this build");
+  // Windows has no restricted-token backend in this build. The explicit
+  // permissions-only fallback still gives the model a shell, with approvals,
+  // cwd checks and the network preflight in force. The status label says
+  // unsandboxed, so this is never presented as OS confinement.
+  if (!settings_.allow_unsandboxed_shell) {
+    return blocked(
+        "shell needs --allow-unsandboxed-shell on Windows: no restricted-token "
+        "sandbox is implemented in this build");
+  }
+  const std::string line = "cd /d \"" + chosen_cwd + "\" && " + command;
+  FILE* pipe = ::_popen(line.c_str(), "r");
+  if (pipe == nullptr) return blocked("cannot start the Windows shell");
+  std::string output;
+  char buffer[4096];
+  std::size_t got = 0;
+  while ((got = std::fread(buffer, 1, sizeof buffer, pipe)) > 0) {
+    if (output.size() < 200000) output.append(buffer, got);
+  }
+  const int code = ::_pclose(pipe);
+  out["ok"] = code == 0;
+  out["exit_code"] = code;
+  out["output"] = output_limit(output, 200000);
+  out["sandbox"] = "permissions-only";
+  out["unsandboxed"] = true;
+  out["network"] = settings_.network;
+  return out;
 #else
   std::vector<std::string> argv;
 #if defined(__APPLE__)
   if (settings_.mode != SandboxMode::FullAccess || !settings_.network) {
-    if (!executable("/usr/bin/sandbox-exec")) {
+    if (executable("/usr/bin/sandbox-exec")) {
+      const std::string profile =
+          macos_profile(settings_.mode, settings_.workspace, settings_.network);
+      argv = {"/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", command};
+    } else if (!settings_.allow_unsandboxed_shell) {
       return blocked("macOS sandbox-exec is not available");
     }
-    const std::string profile =
-        macos_profile(settings_.mode, settings_.workspace, settings_.network);
-    argv = {"/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", command};
   }
 #endif
 #if defined(__linux__)
   if (settings_.mode != SandboxMode::FullAccess || !settings_.network) {
     if (!has_executable("bwrap")) {
-      return blocked("Linux bubblewrap (bwrap) is not installed");
-    }
+      if (!settings_.allow_unsandboxed_shell) {
+        return blocked("Linux bubblewrap (bwrap) is not installed");
+      }
+      argv = {"/bin/sh", "-c", command};
+    } else {
     argv = {bwrap_path(), "--die-with-parent", "--new-session"};
     if (settings_.mode == SandboxMode::ReadOnly) {
       argv.insert(argv.end(), {"--tmpfs", "/"});
@@ -927,6 +963,7 @@ Json PermissionManager::run_shell(const std::string& command,
     if (!settings_.network) argv.insert(argv.end(), {"--unshare-net"});
     argv.insert(argv.end(), {"--chdir", chosen_cwd, "--", "/bin/sh", "-c",
                              command});
+    }
   }
 #endif
 #if defined(PS5H_PS5_TARGET) || (defined(__linux__) && !defined(__APPLE__))

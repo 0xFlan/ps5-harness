@@ -220,6 +220,30 @@ build/power_tools_test.o: tests/power_tools_test.cpp | build
 build/power_tools_test$(EXE): $(LIB_OBJ) build/power_tools_test.o
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
 
+build/stream_test.o: tests/stream_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/stream_test$(EXE): $(LIB_OBJ) build/stream_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
+
+build/checkpoint_test.o: tests/checkpoint_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/checkpoint_test$(EXE): $(LIB_OBJ) build/checkpoint_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
+
+build/web_tools_test.o: tests/web_tools_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/web_tools_test$(EXE): $(LIB_OBJ) build/web_tools_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
+
+build/media_tools_test.o: tests/media_tools_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/media_tools_test$(EXE): $(LIB_OBJ) build/media_tools_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
+
 build/console_ui_test.o: tests/console_ui_test.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -304,7 +328,7 @@ local-kit:
 	$(MAKE) -C platform/ps5 package
 	python3 tools/make_release.py --model "$(LOCAL_MODEL)"
 
-test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/memory_test$(EXE) build/context_test$(EXE) build/permissions_test$(EXE) build/mcp_fixture$(EXE) build/mcp_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/garlic_test$(EXE) build/compute_agent_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
+test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/memory_test$(EXE) build/context_test$(EXE) build/permissions_test$(EXE) build/mcp_fixture$(EXE) build/mcp_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/stream_test$(EXE) build/checkpoint_test$(EXE) build/web_tools_test$(EXE) build/media_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/garlic_test$(EXE) build/compute_agent_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
 	./build/policy_surface_test$(EXE)
 	./build/core_test$(EXE)
 	./build/resources_test$(EXE)
@@ -320,6 +344,10 @@ test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE
 	./build/mission_test$(EXE)
 	./build/session_test$(EXE)
 	./build/power_tools_test$(EXE)
+	./build/stream_test$(EXE)
+	./build/checkpoint_test$(EXE)
+	./build/web_tools_test$(EXE)
+	./build/media_tools_test$(EXE)
 	./build/console_ui_test$(EXE)
 	./build/federation_test$(EXE)
 	./build/garlic_test$(EXE)

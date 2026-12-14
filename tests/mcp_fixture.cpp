@@ -3,9 +3,11 @@
 // server stderr cannot corrupt the protocol stream.
 //
 // Modes:
-//   (none)   serve initialize, tools/list and tools/call
-//   --die    exit at once
-//   --hang   read requests but never answer
+//   (none)      serve initialize, tools/list and tools/call
+//   --die       exit at once
+//   --hang      read requests but never answer
+//   --sampling  send sampling/createMessage after initialize and require a
+//               matching response before the next request is answered
 
 #include <chrono>
 #include <cstdio>
@@ -72,13 +74,19 @@ int main(int argc, char** argv) {
   bool die = false;
   bool hang = false;
   bool die_after_init = false;
+  bool sampling = false;
   std::string marker;
+  std::string sampling_marker;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--die") die = true;
     if (arg == "--hang") hang = true;
     if (arg == "--die-after-init") die_after_init = true;
+    if (arg == "--sampling") sampling = true;
     if (arg == "--marker" && i + 1 < argc) marker = argv[++i];
+    if (arg == "--sampling-marker" && i + 1 < argc) {
+      sampling_marker = argv[++i];
+    }
   }
   if (!marker.empty()) {
     FILE* file = std::fopen(marker.c_str(), "wb");
@@ -107,6 +115,15 @@ int main(int argc, char** argv) {
     }
     const std::string method = request["method"].as_string();
     const bool has_id = request["id"].is_number();
+    if (!sampling_marker.empty() && has_id &&
+        static_cast<long long>(request["id"].as_number()) == 9001) {
+      FILE* file = std::fopen(sampling_marker.c_str(), "wb");
+      if (file != nullptr) {
+        std::fputs(request.dump().c_str(), file);
+        std::fclose(file);
+      }
+      continue;
+    }
     if (method.empty() || !has_id) continue;  // notification
     if (hang) continue;
 
@@ -146,6 +163,23 @@ int main(int argc, char** argv) {
     }
     std::printf("%s\n", response.dump().c_str());
     std::fflush(stdout);
+    if (sampling && method == "initialize") {
+      // The server-initiated request is deliberately sent before tools/list.
+      // The client must answer it on the same stdio stream.
+      Json request = Json::object();
+      request["jsonrpc"] = "2.0";
+      request["id"] = 9001;
+      request["method"] = "sampling/createMessage";
+      request["params"]["messages"] = Json::array();
+      Json prompt = Json::object();
+      prompt["role"] = "user";
+      prompt["content"]["type"] = "text";
+      prompt["content"]["text"] = "fixture sampling prompt";
+      request["params"]["messages"].push_back(prompt);
+      request["params"]["maxTokens"] = 32;
+      std::printf("%s\n", request.dump().c_str());
+      std::fflush(stdout);
+    }
     if (die_after_init && method == "tools/list") return 0;
   }
   return 0;

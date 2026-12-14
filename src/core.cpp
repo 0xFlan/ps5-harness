@@ -71,7 +71,8 @@ bool is_mutating_tool(const std::string& name) {
          name == "screen_type" || name == "screen_flow" ||
          name == "peer_ask" || name == "memory" ||
          name == "save_mount" || name == "save_patch" ||
-         name == "save_unmount";
+         name == "save_unmount" || name == "checkpoint_create" ||
+         name == "checkpoint_rewind";
 }
 
 bool is_mcp_tool_name(const std::string& name) {

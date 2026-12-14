@@ -3,6 +3,7 @@
 #include "ps5h/desktop_client.h"
 #include "ps5h/json.h"
 
+#include <atomic>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -95,7 +96,10 @@ std::string Trim(const std::string& text) {
 @property(nonatomic, strong) NSTextField* inspectorTitle;
 @property(nonatomic, strong) NSTextView* inspectorBody;
 @property(nonatomic, strong) NSButton* sendButton;
+@property(nonatomic, strong) NSButton* cancelButton;
 @property(nonatomic, strong) NSButton* refreshButton;
+@property(nonatomic, strong) NSButton* forkButton;
+@property(nonatomic, strong) NSButton* checkpointButton;
 @property(nonatomic, strong) NSPopUpButton* peerPopup;
 @property(nonatomic, strong) NSButton* useButton;
 @property(nonatomic, strong) NSButton* stopButton;
@@ -341,8 +345,10 @@ std::string Trim(const std::string& text) {
   self.input.translatesAutoresizingMaskIntoConstraints = NO;
   self.sendButton = PlainButton(@"Send", self, @selector(sendPressed:));
   self.sendButton.keyEquivalent = @"\r";
+  self.cancelButton = PlainButton(@"Stop", self, @selector(cancelPressed:));
+  self.cancelButton.enabled = NO;
 
-  for (NSView* view in @[title, crumb, self.status, topLine, scroll, self.errorLabel, self.input, self.sendButton]) {
+  for (NSView* view in @[title, crumb, self.status, topLine, scroll, self.errorLabel, self.input, self.cancelButton, self.sendButton]) {
     view.translatesAutoresizingMaskIntoConstraints = NO;
     [center addSubview:view];
   }
@@ -366,9 +372,12 @@ std::string Trim(const std::string& text) {
     [self.errorLabel.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],
     [self.errorLabel.bottomAnchor constraintEqualToAnchor:self.input.topAnchor constant:-7],
     [self.input.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
-    [self.input.trailingAnchor constraintEqualToAnchor:self.sendButton.leadingAnchor constant:-9],
+    [self.input.trailingAnchor constraintEqualToAnchor:self.cancelButton.leadingAnchor constant:-9],
     [self.input.bottomAnchor constraintEqualToAnchor:center.bottomAnchor constant:-22],
     [self.input.heightAnchor constraintEqualToConstant:32],
+    [self.cancelButton.trailingAnchor constraintEqualToAnchor:self.sendButton.leadingAnchor constant:-7],
+    [self.cancelButton.centerYAnchor constraintEqualToAnchor:self.input.centerYAnchor],
+    [self.cancelButton.widthAnchor constraintEqualToConstant:58],
     [self.sendButton.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],
     [self.sendButton.centerYAnchor constraintEqualToAnchor:self.input.centerYAnchor],
     [self.sendButton.widthAnchor constraintEqualToConstant:72],
@@ -379,6 +388,8 @@ std::string Trim(const std::string& text) {
 - (void)buildInspector:(NSView*)inspector {
   self.inspectorTitle = Label(@"Workspace", 11, MutedColor(), YES);
   self.refreshButton = PlainButton(@"Refresh", self, @selector(refreshPressed:));
+  self.forkButton = PlainButton(@"Fork", self, @selector(forkPressed:));
+  self.checkpointButton = PlainButton(@"Checkpoint", self, @selector(checkpointPressed:));
   self.inspectorBody = TextView();
   NSScrollView* scroll = Scroll(self.inspectorBody);
 
@@ -404,14 +415,20 @@ std::string Trim(const std::string& text) {
   line.layer.backgroundColor = LineColor().CGColor;
   line.translatesAutoresizingMaskIntoConstraints = NO;
 
-  for (NSView* view in @[self.inspectorTitle, self.refreshButton, scroll, line, actions]) {
+  for (NSView* view in @[self.inspectorTitle, self.forkButton, self.checkpointButton,
+                         self.refreshButton, scroll, line, actions]) {
     [inspector addSubview:view];
   }
   [NSLayoutConstraint activateConstraints:@[
     [self.inspectorTitle.leadingAnchor constraintEqualToAnchor:inspector.leadingAnchor constant:17],
     [self.inspectorTitle.topAnchor constraintEqualToAnchor:inspector.topAnchor constant:24],
+    [self.inspectorTitle.trailingAnchor constraintLessThanOrEqualToAnchor:self.forkButton.leadingAnchor constant:-8],
     [self.refreshButton.trailingAnchor constraintEqualToAnchor:inspector.trailingAnchor constant:-17],
     [self.refreshButton.centerYAnchor constraintEqualToAnchor:self.inspectorTitle.centerYAnchor],
+    [self.checkpointButton.trailingAnchor constraintEqualToAnchor:self.refreshButton.leadingAnchor constant:-6],
+    [self.checkpointButton.centerYAnchor constraintEqualToAnchor:self.inspectorTitle.centerYAnchor],
+    [self.forkButton.trailingAnchor constraintEqualToAnchor:self.checkpointButton.leadingAnchor constant:-6],
+    [self.forkButton.centerYAnchor constraintEqualToAnchor:self.inspectorTitle.centerYAnchor],
     [scroll.leadingAnchor constraintEqualToAnchor:inspector.leadingAnchor constant:9],
     [scroll.trailingAnchor constraintEqualToAnchor:inspector.trailingAnchor constant:-9],
     [scroll.topAnchor constraintEqualToAnchor:self.inspectorTitle.bottomAnchor constant:12],
@@ -467,6 +484,44 @@ std::string Trim(const std::string& text) {
   [self pollNow];
 }
 
+- (void)forkPressed:(id)sender {
+  (void)sender;
+  self.status.stringValue = @"Forking the session…";
+  __weak AppDelegate* weakSelf = self;
+  dispatch_async(_workQueue, ^{
+    std::string error;
+    const Json reply = self->_client->fork_session(&error);
+    const std::string message = error.empty()
+        ? "Forked session " + reply["id"].as_string()
+        : error;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      AppDelegate* strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      strongSelf.status.stringValue = String(message);
+      [strongSelf pollNow];
+    });
+  });
+}
+
+- (void)checkpointPressed:(id)sender {
+  (void)sender;
+  self.status.stringValue = @"Saving a checkpoint…";
+  __weak AppDelegate* weakSelf = self;
+  dispatch_async(_workQueue, ^{
+    std::string error;
+    const Json reply = self->_client->checkpoint(&error);
+    const std::string message = error.empty()
+        ? "Checkpoint " + reply["id"].as_string()
+        : error;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      AppDelegate* strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      strongSelf.status.stringValue = String(message);
+      [strongSelf pollNow];
+    });
+  });
+}
+
 - (void)sendPressed:(id)sender {
   (void)sender;
   if (!self.ready || self.busy) return;
@@ -476,12 +531,26 @@ std::string Trim(const std::string& text) {
   [self appendTranscript:String(message) role:@"YOU"];
   self.busy = YES;
   self.sendButton.enabled = NO;
+  self.cancelButton.enabled = YES;
   self.status.stringValue = @"Running a turn…";
   self.errorLabel.hidden = YES;
   __weak AppDelegate* weakSelf = self;
+  auto streamed = std::make_shared<std::atomic<bool>>(false);
   dispatch_async(_workQueue, ^{
     std::string error;
-    Json answer = self->_client->chat(message, &error);
+    Json answer = self->_client->chat_stream(
+        message,
+        [weakSelf, streamed](const std::string& delta) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+            AppDelegate* strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            if (!streamed->exchange(true)) {
+              [strongSelf appendTranscript:@"" role:@"HARNESS"];
+            }
+            [strongSelf appendDelta:String(delta)];
+          });
+        },
+        &error);
     const bool ok = error.empty() && answer["ok"].as_bool(false);
     const std::string reply = ok ? answer["answer"].as_string() :
                                    (error.empty() ? answer["error"].as_string("no answer") : error);
@@ -490,14 +559,39 @@ std::string Trim(const std::string& text) {
       if (strongSelf == nil) return;
       strongSelf.busy = NO;
       strongSelf.sendButton.enabled = YES;
+      strongSelf.cancelButton.enabled = NO;
       if (ok) {
-        [strongSelf appendTranscript:String(reply.empty() ? "(no answer)" : reply) role:@"HARNESS"];
+        if (streamed->load()) {
+          [strongSelf appendDelta:@"\n"];
+        } else {
+          [strongSelf appendTranscript:String(reply.empty() ? "(no answer)" : reply) role:@"HARNESS"];
+        }
         strongSelf.errorLabel.hidden = YES;
       } else {
         strongSelf.errorLabel.stringValue = String(reply);
         strongSelf.errorLabel.hidden = NO;
       }
       [strongSelf pollNow];
+    });
+  });
+}
+
+- (void)cancelPressed:(id)sender {
+  (void)sender;
+  if (!self.busy) return;
+  self.cancelButton.enabled = NO;
+  self.status.stringValue = @"Cancelling…";
+  __weak AppDelegate* weakSelf = self;
+  dispatch_async(_workQueue, ^{
+    std::string error;
+    self->_client->cancel_chat(&error);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      AppDelegate* strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      if (!error.empty()) {
+        strongSelf.errorLabel.stringValue = String(error);
+        strongSelf.errorLabel.hidden = NO;
+      }
     });
   });
 }
@@ -528,6 +622,20 @@ std::string Trim(const std::string& text) {
   };
   [all appendAttributedString:[[NSAttributedString alloc] initWithString:prefix attributes:prefixAttrs]];
   [all appendAttributedString:[[NSAttributedString alloc] initWithString:[text stringByAppendingString:@"\n"]
+                                                               attributes:bodyAttrs]];
+  self.transcript.textStorage.attributedString = all;
+  [self.transcript scrollRangeToVisible:NSMakeRange(all.length, 0)];
+}
+
+- (void)appendDelta:(NSString*)text {
+  if (text.length == 0) return;
+  NSMutableAttributedString* all =
+      [[NSMutableAttributedString alloc] initWithString:self.transcript.string ?: @""];
+  NSDictionary* bodyAttrs = @{
+    NSFontAttributeName : [NSFont systemFontOfSize:13],
+    NSForegroundColorAttributeName : InkColor(),
+  };
+  [all appendAttributedString:[[NSAttributedString alloc] initWithString:text
                                                                attributes:bodyAttrs]];
   self.transcript.textStorage.attributedString = all;
   [self.transcript scrollRangeToVisible:NSMakeRange(all.length, 0)];

@@ -19,6 +19,7 @@
 
 #include "ps5h/agent.h"
 #include "ps5h/agents.h"
+#include "ps5h/checkpoint.h"
 #include "ps5h/console_ui.h"
 #include "ps5h/context.h"
 #include "ps5h/core.h"
@@ -29,6 +30,7 @@
 #include "ps5h/home_tile.h"
 #include "ps5h/json.h"
 #include "ps5h/mcp.h"
+#include "ps5h/media_tools.h"
 #include "ps5h/memory.h"
 #include "ps5h/mission.h"
 #include "ps5h/paths.h"
@@ -46,6 +48,7 @@
 #include "ps5h/server.h"
 #include "ps5h/session.h"
 #include "ps5h/skills.h"
+#include "ps5h/web_tools.h"
 
 #ifndef PS5H_BUILD_ID
 #define PS5H_BUILD_ID "dev"
@@ -1820,6 +1823,37 @@ int main(int argc, char** argv) {
   power.log = runtime_log;
   register_power_tools(registry, power);
   register_peer_tools(registry, mesh);
+
+  std::shared_ptr<CheckpointManager> checkpoints;
+  if (!write_guard.roots().empty()) {
+    checkpoints = std::make_shared<CheckpointManager>(write_guard.roots().front(),
+                                                      write_guard);
+    if (checkpoints->valid()) {
+      register_checkpoint_tools(registry, checkpoints);
+    } else {
+      checkpoints.reset();
+      runtime_log("checkpoints: workspace is not writable; tools are off");
+    }
+  }
+
+  WebToolConfig web;
+  web.http = http;
+  web.policy = policy;
+  web.network_allowed = [permissions]() {
+    return permissions && permissions->network_enabled();
+  };
+  register_web_tools(registry, web);
+
+  MediaToolConfig media;
+  media.http = http;
+  media.env = env;
+  media.policy = policy;
+  media.read_guard = read_guard;
+  media.network_allowed = web.network_allowed;
+  media.base_url = config.base_url;
+  media.vision_model = config.model;
+  media.api_key_env = config.api_key_env;
+  register_media_tools(registry, media);
 #if defined(PS5H_PS5_TARGET)
   // SaveMgr runs on this console and keeps the save images here. The tools are
   // PS5-only; plan mode removes every write step through the shared gate.
@@ -1829,12 +1863,24 @@ int main(int argc, char** argv) {
   // MCP servers are opt-in. Plan mode does not start them at all; a full-mode
   // server that fails to start is reported and skipped, and the rest of the
   // session keeps working.
+  std::vector<McpServerConfig> active_mcp;
+  for (const McpServerConfig& server : mcp_configs) {
+    if (!server.url.empty() && !permissions->network_enabled()) {
+      runtime_log("mcp '" + server.name +
+                  "': HTTP transport needs --network; server skipped");
+      continue;
+    }
+    active_mcp.push_back(server);
+  }
   std::vector<std::shared_ptr<McpClient>> mcp_clients;
-  const std::size_t mcp_servers =
-      start_mcp_servers(mcp_configs, plan_mode, &mcp_clients, runtime_log);
+  McpRuntime mcp_runtime;
+  mcp_runtime.http = http;
+  mcp_runtime.policy = policy;
+  const std::size_t mcp_servers = start_mcp_servers(
+      active_mcp, plan_mode, &mcp_clients, runtime_log, mcp_runtime);
   const std::size_t mcp_tools =
       register_mcp_tools(registry, mcp_clients, runtime_log);
-  if (!mcp_configs.empty() && !plan_mode) {
+  if (!active_mcp.empty() && !plan_mode) {
     runtime_log("mcp: " + std::to_string(mcp_servers) + " server(s), " +
                 std::to_string(mcp_tools) + " tool(s)");
   }
@@ -2046,6 +2092,13 @@ int main(int argc, char** argv) {
                 budget);
     agent.set_permissions(permissions.get());
     if (!compute_token.empty()) agent.set_compute_token(compute_token);
+    for (const std::shared_ptr<McpClient>& client : mcp_clients) {
+      if (client) {
+        client->set_sampler([&agent](const Json& params) {
+          return agent.sample(params);
+        });
+      }
+    }
     ServerOptions server;
     server.port = serve_port;
     server.https = serve_tls;
@@ -2062,6 +2115,7 @@ int main(int argc, char** argv) {
     server.native_desktop = desktop;
     server.context_chars = context_chars;
     server.permissions = permissions;
+    server.checkpoints = checkpoints;
     server.http = http;
     server.ui = console_ui;
     server.mesh = mesh;
@@ -2100,6 +2154,13 @@ int main(int argc, char** argv) {
               budget);
   agent.set_permissions(permissions.get());
   if (!compute_token.empty()) agent.set_compute_token(compute_token);
+  for (const std::shared_ptr<McpClient>& client : mcp_clients) {
+    if (client) {
+      client->set_sampler([&agent](const Json& params) {
+        return agent.sample(params);
+      });
+    }
+  }
   const int answer_result = agent.run(prompt, options) ? 0 : 1;
 #if defined(PS5H_LOCAL_MODEL)
   if (config.local_model) {

@@ -39,6 +39,13 @@ struct ModelConfig {
 struct AgentOptions {
   int max_steps = 32;
   std::string system_prompt;
+  // Optional live assistant-text sink. The agent asks the provider for SSE and
+  // emits text deltas as they arrive. A provider that ignores stream=true still
+  // works; its final text is emitted once.
+  std::function<void(const std::string&)> on_stream;
+  // Cooperative stop. It is polled during the model request, before tool
+  // execution and between steps. A cancelled turn never runs a pending tool.
+  std::function<bool()> cancel;
 };
 
 // Usage for one agent run. A delegator charges the child's own steps/tokens
@@ -50,6 +57,7 @@ struct AgentRunStats {
   long long total_tokens = 0;
   bool usage_reported = false;
   bool usage_complete = true;  // every completion in this run reported usage
+  bool cancelled = false;
 };
 
 class Agent {
@@ -71,6 +79,11 @@ class Agent {
   // Compresses a transcript into a bounded summary for context rollover.
   // Uses no tools and no recursive agent run.
   std::string summarize(const std::string& transcript);
+
+  // Answers one MCP sampling/createMessage request with this agent's provider.
+  // The MCP runtime calls it only after the server is trusted; no tools are
+  // exposed to the sampled reply.
+  Json sample(const Json& params);
   int workers() const { return executor_.workers(); }
 
   // The browser server changes the provider between turns. These accessors are
@@ -91,7 +104,8 @@ class Agent {
 
  private:
   Json completion(const Json& messages, AgentRunStats* stats,
-                  bool include_tools = true);
+                  bool include_tools = true,
+                  const AgentOptions* options = nullptr);
 
   ModelConfig config_;
   HttpFn http_;

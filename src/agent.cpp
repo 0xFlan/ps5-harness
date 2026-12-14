@@ -1,8 +1,10 @@
 #include "ps5h/agent.h"
 
 #include "ps5h/permissions.h"
+#include "ps5h/stream.h"
 
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -35,9 +37,16 @@ void Agent::set_compute_token(const std::string& token) {
 }
 
 Json Agent::completion(const Json& messages, AgentRunStats* stats,
-                       bool include_tools) {
+                       bool include_tools, const AgentOptions* options) {
   if (!http_) {
     log_("no HTTP backend available; cannot call the model");
+    return Json();
+  }
+  const auto cancelled = [options]() {
+    return options != nullptr && options->cancel && options->cancel();
+  };
+  if (cancelled()) {
+    log_("model request cancelled before it started");
     return Json();
   }
 
@@ -54,6 +63,13 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
       body["tools"] = tools;
       body["tool_choice"] = "auto";
     }
+  }
+  const bool streaming = options != nullptr && static_cast<bool>(options->on_stream);
+  if (streaming) {
+    body["stream"] = true;
+    // Ask compatible providers to include the final usage frame. A provider
+    // that does not understand this field still receives a normal stream.
+    body["stream_options"]["include_usage"] = true;
   }
 
   HttpRequest request;
@@ -118,7 +134,23 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
   }
   request.body = body.dump();
 
+  std::unique_ptr<StreamAccumulator> stream;
+  request.should_cancel = options != nullptr ? options->cancel : nullptr;
+  if (streaming) {
+    stream = std::make_unique<StreamAccumulator>(
+        [this, options](const std::string& delta) {
+          if (options->on_stream) options->on_stream(secrets_.redact(delta));
+        });
+    request.on_chunk = [&stream](const std::string& chunk) {
+      if (stream) stream->feed(chunk);
+    };
+  }
+
   HttpResponse response = http_(request);
+  if (response.cancelled || cancelled()) {
+    log_("model request cancelled");
+    return Json();
+  }
   if (!response.error.empty()) {
     log_("model request failed: " + response.error);
     return Json();
@@ -127,6 +159,57 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
     log_("model returned HTTP " + std::to_string(response.status) + ": " +
          clip(response.body, 600));
     return Json();
+  }
+
+  const auto apply_usage = [stats](const Json& usage) {
+    if (stats == nullptr) return;
+    if (usage.is_object() &&
+        (usage.contains("prompt_tokens") || usage.contains("completion_tokens") ||
+         usage.contains("total_tokens"))) {
+      // A provider can return inf, NaN, negatives or values outside long long.
+      // Clamp before converting so hostile usage data cannot trigger UB.
+      const auto token_count = [](const Json& value) -> long long {
+        const double number = value.as_number(0);
+        if (!std::isfinite(number) || number <= 0.0) {
+          return 0;
+        }
+        return number >= 1.0e15 ? 1000000000000000LL
+                                : static_cast<long long>(number);
+      };
+      stats->prompt_tokens += token_count(usage["prompt_tokens"]);
+      stats->completion_tokens += token_count(usage["completion_tokens"]);
+      stats->total_tokens += token_count(usage["total_tokens"]);
+      stats->usage_reported = true;
+    } else {
+      // A missing usage block makes a token refund unsafe. Keep the full child
+      // reservation charged instead of treating the missing turn as free.
+      stats->usage_complete = false;
+    }
+  };
+
+  // A streaming provider can return one SSE body even when the transport did
+  // not invoke on_chunk (some test transports and gateways buffer the body).
+  if (stream && !stream->saw_sse() &&
+      response.body.find("data:") != std::string::npos) {
+    stream->feed(response.body);
+  }
+  if (stream && stream->saw_sse()) {
+    std::string stream_error;
+    if (!stream->finish(&stream_error)) {
+      log_("model stream failed: " + stream_error);
+      return Json();
+    }
+    if (cancelled()) {
+      log_("model stream cancelled");
+      return Json();
+    }
+    apply_usage(stream->usage());
+    if (!stream->model().empty()) {
+      log_("provider served model " + stream->model());
+    } else {
+      log_("provider stream did not name a model");
+    }
+    return stream->message();
   }
 
   Json parsed;
@@ -151,30 +234,12 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
   } else {
     log_("provider response did not name a model");
   }
-  if (stats != nullptr) {
-    const Json& usage = parsed["usage"];
-    if (usage.is_object() &&
-        (usage.contains("prompt_tokens") || usage.contains("completion_tokens") ||
-         usage.contains("total_tokens"))) {
-      // A provider can return inf, NaN, negatives or values outside long long.
-      // Clamp before converting so hostile usage data cannot trigger UB.
-      const auto token_count = [](const Json& value) -> long long {
-        const double number = value.as_number(0);
-        if (!std::isfinite(number) || number <= 0.0) {
-          return 0;
-        }
-        return number >= 1.0e15 ? 1000000000000000LL
-                                : static_cast<long long>(number);
-      };
-      stats->prompt_tokens += token_count(usage["prompt_tokens"]);
-      stats->completion_tokens += token_count(usage["completion_tokens"]);
-      stats->total_tokens += token_count(usage["total_tokens"]);
-      stats->usage_reported = true;
-    } else {
-      // A missing usage block makes a token refund unsafe. Keep the full child
-      // reservation charged instead of treating the missing turn as free.
-      stats->usage_complete = false;
-    }
+  apply_usage(parsed["usage"]);
+  // A provider ignored stream=true and returned a normal completion. Emit its
+  // final text once so the browser still receives the answer.
+  if (streaming && message["content"].is_string()) {
+    const std::string text = message["content"].as_string();
+    if (!text.empty()) options->on_stream(secrets_.redact(text));
   }
   return message;
 }
@@ -208,13 +273,35 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
   if (answer != nullptr) {
     answer->clear();
   }
+  const auto cancel_requested = [&options]() {
+    return static_cast<bool>(options.cancel) && options.cancel();
+  };
+  const auto note_cancelled = [messages]() {
+    Json notice = Json::object();
+    notice["role"] = "system";
+    notice["content"] =
+        "The user cancelled this turn. No pending tool call was executed.";
+    messages->push_back(notice);
+  };
+
+  if (cancel_requested()) {
+    if (stats != nullptr) stats->cancelled = true;
+    note_cancelled();
+    log_("turn cancelled before the model request");
+    return false;
+  }
 
   for (int step = 0; step < options.max_steps; ++step) {
     if (stats != nullptr) {
       stats->steps = step + 1;
     }
-    Json message = completion(*messages, stats);
+    Json message = completion(*messages, stats, true, &options);
     if (!message.is_object()) {
+      if (cancel_requested()) {
+        if (stats != nullptr) stats->cancelled = true;
+        note_cancelled();
+        log_("turn cancelled during the model request");
+      }
       return false;
     }
     messages->push_back(message);
@@ -235,7 +322,13 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
     // appended in the provider's order.
     std::vector<ToolJob> jobs;
     std::vector<std::string> results(calls.size());
+    bool cancelled_this_turn = false;
     for (std::size_t i = 0; i < calls.size(); ++i) {
+      if (cancel_requested()) {
+        results[i] = "tool error: cancelled by the user";
+        cancelled_this_turn = true;
+        continue;
+      }
       const Json& call = calls[i];
       const std::string name = call["function"]["name"].as_string();
       const std::string raw = call["function"]["arguments"].as_string("{}");
@@ -279,6 +372,13 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
       jobs.push_back(std::move(job));
     }
 
+    if (cancel_requested()) {
+      cancelled_this_turn = true;
+      for (std::size_t i = 0; i < calls.size(); ++i) {
+        if (results[i].empty()) results[i] = "tool error: cancelled by the user";
+      }
+      jobs.clear();
+    }
     const std::vector<ToolOutcome> outcomes = executor_.run(jobs);
     for (const ToolOutcome& outcome : outcomes) {
       std::string content;
@@ -298,10 +398,51 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
       tool_message["content"] = clip(results[i], budget_.tool_output_bytes);
       messages->push_back(tool_message);
     }
+    if (cancelled_this_turn || cancel_requested()) {
+      if (stats != nullptr) stats->cancelled = true;
+      note_cancelled();
+      log_("turn cancelled before a tool could run");
+      return false;
+    }
   }
 
   log_("stopped at max steps (" + std::to_string(options.max_steps) + ")");
   return false;
+}
+
+Json Agent::sample(const Json& params) {
+  Json messages = Json::array();
+  const std::string system = params["systemPrompt"].as_string();
+  if (!system.empty()) {
+    Json message = Json::object();
+    message["role"] = "system";
+    message["content"] = system;
+    messages.push_back(message);
+  }
+  if (params["messages"].is_array()) {
+    for (const Json& source : params["messages"].items()) {
+      if (!source.is_object()) continue;
+      Json message = Json::object();
+      message["role"] = source["role"].as_string("user");
+      const Json& content = source["content"];
+      if (content.is_object() && content["type"].as_string() == "text") {
+        message["content"] = content["text"].as_string();
+      } else {
+        message["content"] = content.as_string();
+      }
+      messages.push_back(std::move(message));
+    }
+  }
+  if (messages.size() == 0) return Json();
+  const Json reply = completion(messages, nullptr, false);
+  if (!reply.is_object()) return Json();
+  Json result = Json::object();
+  result["role"] = "assistant";
+  result["content"]["type"] = "text";
+  result["content"]["text"] =
+      secrets_.redact(reply["content"].as_string());
+  result["model"] = config_.model;
+  return result;
 }
 
 std::string Agent::summarize(const std::string& transcript) {

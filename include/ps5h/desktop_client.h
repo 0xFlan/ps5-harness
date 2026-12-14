@@ -41,6 +41,14 @@ class DesktopClient {
   Json model(std::string* error);
   Json reset(std::string* error);
   Json chat(const std::string& message, std::string* error);
+  // Streams assistant text from /api/chat/stream. The callback runs on the
+  // calling thread for each delta. The returned object is the final done event.
+  Json chat_stream(const std::string& message,
+                   const std::function<void(const std::string&)>& on_delta,
+                   std::string* error);
+  Json cancel_chat(std::string* error);
+  Json fork_session(std::string* error);
+  Json checkpoint(std::string* error);
   Json use_compute(const std::string& peer, std::string* error);
   Json stop_compute(std::string* error);
 

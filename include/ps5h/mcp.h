@@ -4,24 +4,33 @@
 #include <cstddef>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "ps5h/core.h"
+#include "ps5h/policy.h"
 
 namespace ps5h {
 
-// One MCP server from the config. Only the stdio transport is supported: the
+// One MCP server from the config. A command uses the stdio transport: the
 // harness starts the command, then speaks newline-delimited JSON-RPC on its
-// stdin and stdout. Server stderr goes to the harness log, never to the
-// protocol stream.
+// stdin and stdout. When `url` is set, the client instead sends JSON-RPC over
+// HTTP (Streamable HTTP), including JSON and server-sent-event responses.
+// Server stderr and HTTP bodies never reach the protocol stream or the log.
 struct McpServerConfig {
   std::string name;
   std::string command;
+  std::string url;
+  // Extra request headers for HTTP transports. Authorization is supplied with
+  // auth_token_env so the token itself is not stored in the config.
+  std::vector<std::pair<std::string, std::string>> headers;
+  std::string auth_token_env;
   std::vector<std::string> args;
   std::map<std::string, std::string> env;
   // Empty allowed_tools means every discovered tool is available. A name in
@@ -36,6 +45,16 @@ struct McpTool {
   std::string name;
   std::string description;
   Json input_schema = Json::object();
+};
+
+// Optional dependencies for HTTP servers and server-initiated sampling. The
+// parent installs the same URL policy used by other tools, so an MCP URL
+// cannot turn into a private-network or cleartext bypass. A sampler receives
+// `sampling/createMessage` params and returns an MCP result object.
+struct McpRuntime {
+  HttpFn http;
+  UrlPolicy policy;
+  std::function<Json(const Json&)> sampler;
 };
 
 // Parses the "mcp_servers" array. An empty array is valid and means no MCP
@@ -55,7 +74,12 @@ class McpClient {
   bool start(std::string* error);
   void stop();
 
+  // HTTP dependencies must be set before start(). A stdio client ignores them.
+  void set_runtime(HttpFn http, UrlPolicy policy);
+  void set_sampler(std::function<Json(const Json&)> sampler);
+
   const std::string& name() const { return config_.name; }
+  bool http_transport() const { return !config_.url.empty(); }
   const std::vector<McpTool>& tools() const { return tools_; }
   int call_timeout_ms() const { return config_.call_timeout_ms; }
 
@@ -69,11 +93,20 @@ class McpClient {
   void stop_process();
   bool request(const std::string& method, const Json& params, int timeout_ms,
                Json* result, std::string* error);
+  bool request_http(const std::string& method, const Json& params,
+                    int timeout_ms, Json* result, std::string* error);
+  bool post_http(const Json& message, int timeout_ms, Json* response,
+                 std::string* error);
   bool notify(const std::string& method, const Json& params);
   bool write_message(const Json& message, std::string* error);
+  bool answer_server_request(const Json& message, std::string* error);
   void reader_loop();
 
   McpServerConfig config_;
+  HttpFn http_;
+  UrlPolicy policy_;
+  std::function<Json(const Json&)> sampler_;
+  std::string auth_token_;
   std::vector<McpTool> tools_;
   int read_fd_ = -1;
   int write_fd_ = -1;
@@ -100,7 +133,8 @@ class McpClient {
 std::size_t start_mcp_servers(const std::vector<McpServerConfig>& configs,
                               bool plan_mode,
                               std::vector<std::shared_ptr<McpClient>>* clients,
-                              const LogFn& log);
+                              const LogFn& log,
+                              const McpRuntime& runtime = McpRuntime{});
 
 // Adds one namespaced tool per discovered MCP tool, in the form
 // mcp_<server>_<tool>. Later duplicates get a numeric suffix.

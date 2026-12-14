@@ -416,6 +416,139 @@ Json DesktopClient::chat(const std::string& message, std::string* error) {
   return post("/api/chat", body, error, 900);
 }
 
+namespace {
+struct SseState {
+  std::string pending;
+  Json done;
+  std::string error;
+  const std::function<void(const std::string&)>* on_delta = nullptr;
+};
+
+std::size_t sse_write(char* data, std::size_t size, std::size_t count,
+                      void* user) {
+  auto* state = static_cast<SseState*>(user);
+  const std::size_t total = size * count;
+  state->pending.append(data, total);
+  while (true) {
+    const std::size_t split = state->pending.find("\n\n");
+    if (split == std::string::npos) break;
+    const std::string block = state->pending.substr(0, split);
+    state->pending.erase(0, split + 2);
+    std::string event;
+    std::string payload;
+    std::size_t start = 0;
+    while (start <= block.size()) {
+      const std::size_t end = block.find('\n', start);
+      std::string line = block.substr(
+          start, end == std::string::npos ? std::string::npos : end - start);
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line.rfind("event:", 0) == 0) {
+        event = line.substr(6);
+        while (!event.empty() && event.front() == ' ') event.erase(0, 1);
+      } else if (line.rfind("data:", 0) == 0) {
+        if (!payload.empty()) payload.push_back('\n');
+        payload += line.substr(5);
+        while (!payload.empty() && payload.front() == ' ') payload.erase(0, 1);
+      }
+      if (end == std::string::npos) break;
+      start = end + 1;
+    }
+    if (payload.empty()) continue;
+    try {
+      const Json parsed = Json::parse(payload);
+      if (event == "delta") {
+        const std::string text = parsed["text"].as_string();
+        if (!text.empty() && state->on_delta != nullptr && *state->on_delta) {
+          (*state->on_delta)(text);
+        }
+      } else if (event == "done") {
+        state->done = parsed;
+      }
+    } catch (const JsonError& failure) {
+      state->error = std::string("invalid stream event: ") + failure.what();
+      return 0;
+    }
+  }
+  return total;
+}
+}  // namespace
+
+Json DesktopClient::chat_stream(
+    const std::string& message,
+    const std::function<void(const std::string&)>& on_delta,
+    std::string* error) {
+  if (error != nullptr) error->clear();
+  if (port_ == 0) {
+    if (error != nullptr) *error = "the backend is not running";
+    return Json();
+  }
+  ensure_curl();
+  CURL* curl = curl_easy_init();
+  if (curl == nullptr) {
+    if (error != nullptr) *error = "cannot initialize the HTTP client";
+    return Json();
+  }
+  Json body = Json::object();
+  body["message"] = message;
+  const std::string payload = body.dump();
+  const std::string url = base_url() + "/api/chat/stream";
+  const std::string auth = "Authorization: Bearer " + token_;
+  curl_slist* headers = nullptr;
+  headers = curl_slist_append(headers, auth.c_str());
+  headers = curl_slist_append(headers, "Content-Type: application/json");
+  headers = curl_slist_append(headers, "Accept: text/event-stream");
+  SseState state;
+  state.on_delta = &on_delta;
+  curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+  curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 900L);
+  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, sse_write);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &state);
+  curl_easy_setopt(curl, CURLOPT_POST, 1L);
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(payload.size()));
+  const CURLcode result = curl_easy_perform(curl);
+  long status = 0;
+  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+  curl_slist_free_all(headers);
+  curl_easy_cleanup(curl);
+  if (result != CURLE_OK) {
+    if (error != nullptr) *error = curl_easy_strerror(result);
+    return Json();
+  }
+  if (!state.error.empty()) {
+    if (error != nullptr) *error = state.error;
+    return Json();
+  }
+  if (status < 200 || status >= 300) {
+    if (error != nullptr) *error = "backend returned HTTP " + std::to_string(status);
+    return Json();
+  }
+  if (!state.done.is_object()) {
+    if (error != nullptr) *error = "stream ended without a done event";
+    return Json();
+  }
+  if (!state.done["ok"].as_bool(false) && error != nullptr) {
+    *error = state.done["error"].as_string("the turn did not complete");
+  }
+  return state.done;
+}
+
+Json DesktopClient::cancel_chat(std::string* error) {
+  return post("/api/chat/cancel", Json::object(), error, 10);
+}
+
+Json DesktopClient::fork_session(std::string* error) {
+  return post("/api/session/fork", Json::object(), error, 30);
+}
+
+Json DesktopClient::checkpoint(std::string* error) {
+  return post("/api/checkpoints", Json::object(), error, 120);
+}
+
 Json DesktopClient::use_compute(const std::string& peer, std::string* error) {
   Json body = Json::object();
   body["peer"] = peer;

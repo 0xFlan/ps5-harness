@@ -110,18 +110,43 @@ curl_slist* apply_common(CURL* curl, const HttpRequest& request, curl_slist* hea
 struct BodySink {
   std::string* out;
   std::size_t limit;
-  bool overflow;
+  std::function<void(const std::string&)> on_chunk;
+  std::function<bool()> should_cancel;
+  bool overflow = false;
+  bool cancelled = false;
 };
 
 std::size_t write_callback(char* data, std::size_t size, std::size_t count, void* user) {
   auto* sink = static_cast<BodySink*>(user);
+  if (sink->should_cancel && sink->should_cancel()) {
+    sink->cancelled = true;
+    return 0;  // aborts the transfer
+  }
   const std::size_t total = size * count;
   if (sink->limit > 0 && sink->out->size() + total > sink->limit) {
     sink->overflow = true;
     return 0;  // aborts the transfer
   }
   sink->out->append(data, total);
+  if (sink->on_chunk) {
+    try {
+      sink->on_chunk(std::string(data, total));
+    } catch (...) {
+      sink->cancelled = true;
+      return 0;
+    }
+  }
   return total;
+}
+
+int request_progress_callback(void* user, curl_off_t, curl_off_t, curl_off_t,
+                              curl_off_t) {
+  auto* sink = static_cast<BodySink*>(user);
+  if (sink->should_cancel && sink->should_cancel()) {
+    sink->cancelled = true;
+    return 1;
+  }
+  return 0;
 }
 
 struct TransferState {
@@ -170,10 +195,16 @@ HttpFn make_http_client() {
       headers = curl_slist_append(headers, (header.first + ": " + header.second).c_str());
     }
 
-    BodySink sink{&response.body, request.max_body_bytes, false};
+    BodySink sink{&response.body, request.max_body_bytes, request.on_chunk,
+                  request.should_cancel};
     curl_slist* resolve = apply_common(curl, request, headers);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
+    if (request.should_cancel) {
+      curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+      curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, request_progress_callback);
+      curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &sink);
+    }
 
     if (request.method == "POST") {
       curl_easy_setopt(curl, CURLOPT_POST, 1L);
@@ -185,7 +216,10 @@ HttpFn make_http_client() {
 
     CURLcode code = curl_easy_perform(curl);
     if (code != CURLE_OK) {
-      if (sink.overflow) {
+      if (sink.cancelled) {
+        response.cancelled = true;
+        response.error = "cancelled";
+      } else if (sink.overflow) {
         response.error = "response exceeds " + std::to_string(request.max_body_bytes) + " bytes";
       } else {
         response.error = curl_easy_strerror(code);

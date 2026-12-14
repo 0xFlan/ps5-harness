@@ -138,6 +138,10 @@ body.has-pad textarea:focus,body.has-pad select:focus{
 .send{border:1px solid #3f8fe8;background:linear-gradient(180deg,#2f8cff,#1d67c5);border-radius:9px;
   padding:7px 13px;font-size:12px;font-weight:700;color:white;box-shadow:0 5px 15px #0c4b9c55}
 .send:disabled{opacity:.45;cursor:default}
+.stop{border:1px solid #ff9aa8;background:transparent;border-radius:9px;padding:7px 11px;color:#ffd7dc;font-size:12px;font-weight:600}
+.stop.hidden{display:none}
+.session-action{margin-top:7px;margin-right:5px;border:1px solid var(--line);background:transparent;color:var(--dim);border-radius:7px;padding:5px 7px;font-size:10px}
+.session-action:hover{color:#fff;border-color:var(--blue)}
 .inspector{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .tabs{display:flex;gap:4px;padding:16px 14px 0}
 .tabs button{border:0;background:none;color:var(--dim);padding:7px 9px;font-size:11px;
@@ -829,6 +833,8 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
     <div class="session-item">
       <div class="session-title" id="session-title">Console workspace</div>
       <div class="session-meta" id="session-meta">new conversation</div>
+      <button class="session-action" id="fork-session" type="button" title="Copy this session into a new independent conversation">Fork</button>
+      <button class="session-action" id="checkpoint-now" type="button" title="Save a workspace checkpoint">Checkpoint</button>
     </div>
     <div class="sidebar-foot"><span class="dot" id="dot"></span><span id="conn">Connecting</span></div>
   </aside>
@@ -899,6 +905,7 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
             </div>
             <button class="icon-btn" id="osk-button" type="button" title="Open the on-screen keyboard" aria-label="Open the on-screen keyboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M9 10h6M8 14h8"/></svg></button>
             <button class="icon-btn" id="mic-button" type="button" title="Dictate with the browser microphone" aria-label="Dictate with the browser microphone" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><path d="M12 18v3"/><path d="M8.5 21h7"/></svg></button>
+            <button class="stop hidden" id="stop" type="button" aria-label="Stop the running turn">Stop</button>
             <button class="send" id="send" type="submit" aria-label="Send message" title="Send message">Send</button>
           </div>
         </div>
@@ -2067,6 +2074,12 @@ document.querySelectorAll('[data-mobile]').forEach((button) => {
 document.querySelectorAll('.tabs button').forEach((button) => {
   button.onclick = () => selectTab(button.dataset.tab);
 });
+function streamText(pending, text) {
+  if (!pending) return;
+  const target = pending.querySelector('.text');
+  if (target) target.textContent = text || 'working…';
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
 $('composer').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (state.busy) return;
@@ -2074,25 +2087,87 @@ $('composer').addEventListener('submit', async (event) => {
   if (!message) return;
   state.busy = true;
   $('send').disabled = true;
+  $('stop').classList.remove('hidden');
   $('prompt').value = '';
   addMessage('user', message, false);
-  addMessage('assistant', '', true);
+  const pending = addMessage('assistant', '', true);
+  let answer = '';
   try {
-    const data = await api('/api/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }), timeoutMs: 600000
+    const response = await fetch('/api/chat/stream', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+      body: JSON.stringify({ message })
     });
-    const pending = $('pending-message'); if (pending) pending.remove();
-    if (data.ok) addMessage('assistant', data.answer || '(no content)', false);
-    else addMessage('assistant', 'Error: ' + (data.error || 'turn failed'), false);
+    if (response.status === 401) throw new AuthError('unauthorized');
+    if (!response.ok || !response.body ||
+        (response.headers.get('content-type') || '').indexOf('text/event-stream') < 0) {
+      const text = await response.text();
+      let data = {}; try { data = JSON.parse(text); } catch (_) { data = { error: text }; }
+      throw new Error(data.error || ('HTTP ' + response.status));
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let final = null;
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      buffer += decoder.decode(part.value, { stream: true });
+      let split = buffer.indexOf('\n\n');
+      while (split >= 0) {
+        const block = buffer.slice(0, split);
+        buffer = buffer.slice(split + 2);
+        let name = 'message';
+        let payload = '';
+        block.split('\n').forEach((line) => {
+          if (line.startsWith('event: ')) name = line.slice(7).trim();
+          if (line.startsWith('data: ')) payload += line.slice(6);
+        });
+        if (payload) {
+          let data = {};
+          try { data = JSON.parse(payload); } catch (_) { data = {}; }
+          if (name === 'delta' && data.text) {
+            answer += data.text;
+            streamText(pending, answer);
+          } else if (name === 'done') {
+            final = data;
+          }
+        }
+        split = buffer.indexOf('\n\n');
+      }
+    }
+    if (pending) pending.remove();
+    if (final && final.ok) addMessage('assistant', final.answer || answer || '(no content)', false);
+    else if (final && final.error) addMessage('assistant', 'Error: ' + final.error, false);
+    else addMessage('assistant', answer || 'Turn ended without an answer.', false);
     await refreshState();
   } catch (error) {
-    const pending = $('pending-message'); if (pending) pending.remove();
+    if (pending) pending.remove();
     if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else if (error && error.name === 'AbortError') addMessage('assistant', answer || 'Turn stopped.', false);
     else addMessage('assistant', 'Error: ' + String(error.message || error), false);
   } finally {
-    state.busy = false; $('send').disabled = false; $('prompt').focus();
+    state.busy = false; $('send').disabled = false; $('stop').classList.add('hidden'); $('prompt').focus();
   }
+});
+$('stop').addEventListener('click', async () => {
+  try { await api('/api/chat/cancel', { method: 'POST', timeoutMs: 5000 }); }
+  catch (_) {}
+});
+$('fork-session').addEventListener('click', async () => {
+  if (state.busy) return toast('Wait for the running turn');
+  try {
+    const data = await api('/api/session/fork', { method: 'POST' });
+    await loadHistory();
+    await refreshState();
+    toast('Forked session ' + String(data.id || ''));
+  } catch (error) { toast('Fork failed: ' + String(error.message || error)); }
+});
+$('checkpoint-now').addEventListener('click', async () => {
+  try {
+    const data = await api('/api/checkpoints', { method: 'POST' });
+    toast('Checkpoint ' + String(data.id || ''));
+  } catch (error) { toast('Checkpoint failed: ' + String(error.message || error)); }
 });
 $('prompt').addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); $('composer').requestSubmit(); }

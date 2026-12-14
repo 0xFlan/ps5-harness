@@ -1,8 +1,13 @@
 #include "ps5h/session.h"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "ps5h/json.h"
 
@@ -47,9 +52,31 @@ std::string role_of(const Json& message) {
   return message["role"].as_string();
 }
 
+std::string new_session_id() {
+  static std::atomic<unsigned long long> sequence{0};
+  const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count();
+  return "sess-" + std::to_string(static_cast<long long>(millis)) + "-" +
+         std::to_string(++sequence);
+}
+
+bool usable_id(const std::string& id) {
+  if (id.empty() || id.size() > 80) return false;
+  for (unsigned char c : id) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_') {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 void ChatSession::reset(const std::string& prompt) {
+  id = new_session_id();
   system_prompt = prompt;
   messages = Json::array();
   messages.push_back(system_message(prompt));
@@ -174,7 +201,8 @@ bool ChatSession::save(const std::string& path, std::string* error) const {
     return true;
   }
   Json root = Json::object();
-  root["version"] = 1;
+  root["version"] = 2;
+  root["id"] = id;
   root["system_prompt"] = system_prompt;
   root["context_chars"] = static_cast<long long>(context_chars);
   root["compactions"] = static_cast<long long>(compactions);
@@ -219,6 +247,8 @@ bool ChatSession::load(const std::string& path, const std::string& default_promp
     if (error != nullptr) *error = "session has no messages";
     return false;
   }
+  const std::string loaded_id = root["id"].as_string();
+  if (usable_id(loaded_id)) id = loaded_id;
   system_prompt = root["system_prompt"].as_string(default_prompt);
   if (!root["context_chars"].is_number()) {
     context_chars = 120000;
@@ -242,6 +272,46 @@ bool ChatSession::load(const std::string& path, const std::string& default_promp
   }
   if (error != nullptr) error->clear();
   return true;
+}
+
+bool ChatSession::fork(ChatSession* out, std::string* error) const {
+  if (error != nullptr) error->clear();
+  if (out == nullptr) {
+    if (error != nullptr) *error = "fork needs a destination session";
+    return false;
+  }
+  out->id = new_session_id();
+  out->system_prompt = system_prompt;
+  out->messages = messages;  // Json owns its own deep copy of the array
+  out->context_chars = context_chars;
+  out->compactions = compactions;
+  out->last_stats = last_stats;
+  return true;
+}
+
+std::vector<SessionSearchMatch> ChatSession::search(const std::string& text,
+                                                     std::size_t max_matches) const {
+  std::vector<SessionSearchMatch> matches;
+  if (text.empty()) return matches;
+  if (max_matches == 0) max_matches = 1;
+  if (max_matches > 200) max_matches = 200;
+  for (std::size_t i = 0; i < messages.size(); ++i) {
+    const Json& message = messages[i];
+    if (!message.is_object()) continue;
+    const std::string content = message["content"].as_string();
+    const std::size_t found = content.find(text);
+    if (found == std::string::npos) continue;
+    const std::size_t begin = found > 80 ? found - 80 : 0;
+    const std::size_t end =
+        std::min({content.size(), found + text.size() + 120, begin + 200});
+    SessionSearchMatch match;
+    match.index = i;
+    match.role = role_of(message);
+    match.snippet = content.substr(begin, end - begin);
+    matches.push_back(std::move(match));
+    if (matches.size() >= max_matches) break;
+  }
+  return matches;
 }
 
 }  // namespace ps5h

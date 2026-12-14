@@ -10,6 +10,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -46,6 +47,83 @@ bool valid_name(const std::string& name) {
   if (name.empty() || name.size() > kMaxName) return false;
   for (unsigned char c : name) {
     if (std::isalnum(c) == 0 && c != '_' && c != '-') return false;
+  }
+  return true;
+}
+
+bool valid_header_name(const std::string& name) {
+  if (name.empty() || name.size() > 128) return false;
+  for (unsigned char c : name) {
+    if (std::isalnum(c) == 0 && c != '-' && c != '_') return false;
+  }
+  return true;
+}
+
+std::string trim_ascii(std::string value) {
+  std::size_t begin = 0;
+  while (begin < value.size() &&
+         (value[begin] == ' ' || value[begin] == '\t' || value[begin] == '\r')) {
+    ++begin;
+  }
+  std::size_t end = value.size();
+  while (end > begin &&
+         (value[end - 1] == ' ' || value[end - 1] == '\t' ||
+          value[end - 1] == '\r')) {
+    --end;
+  }
+  return value.substr(begin, end - begin);
+}
+
+// MCP Streamable HTTP servers may return one JSON object or an SSE stream whose
+// data lines each carry a JSON-RPC message. Ignore comments and event names.
+bool parse_http_messages(const std::string& body, std::vector<Json>* messages,
+                         std::string* error) {
+  const std::string trimmed = trim_ascii(body);
+  if (trimmed.empty()) return true;
+  if (trimmed.find("data:") == std::string::npos) {
+    try {
+      Json parsed = Json::parse(trimmed);
+      if (parsed.is_array()) {
+        for (const Json& item : parsed.items()) {
+          if (item.is_object()) messages->push_back(item);
+        }
+      } else if (parsed.is_object()) {
+        messages->push_back(std::move(parsed));
+      }
+      return true;
+    } catch (const JsonError& failure) {
+      if (error != nullptr) *error = std::string("invalid JSON-RPC response: ") + failure.what();
+      return false;
+    }
+  }
+  std::size_t start = 0;
+  while (start <= body.size()) {
+    const std::size_t end = body.find('\n', start);
+    std::string line = body.substr(
+        start, end == std::string::npos ? std::string::npos : end - start);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.rfind("data:", 0) == 0) {
+      const std::string data = trim_ascii(line.substr(5));
+      if (!data.empty() && data != "[DONE]") {
+        try {
+          const Json parsed = Json::parse(data);
+          if (parsed.is_array()) {
+            for (const Json& item : parsed.items()) {
+              if (item.is_object()) messages->push_back(item);
+            }
+          } else if (parsed.is_object()) {
+            messages->push_back(parsed);
+          }
+        } catch (const JsonError& failure) {
+          if (error != nullptr) {
+            *error = std::string("invalid SSE JSON-RPC data: ") + failure.what();
+          }
+          return false;
+        }
+      }
+    }
+    if (end == std::string::npos) break;
+    start = end + 1;
   }
   return true;
 }
@@ -196,8 +274,83 @@ bool mcp_configs_from_json(const Json& value, std::vector<McpServerConfig>* out,
     }
     names.push_back(config.name);
     config.command = entry["command"].as_string();
-    if (config.command.empty() || config.command.size() > 4096) {
-      if (error != nullptr) *error = "MCP server '" + config.name + "' needs a command";
+    config.url = entry["url"].as_string();
+    const std::string transport = entry["transport"].as_string();
+    if (!transport.empty() && transport != "stdio" && transport != "http") {
+      if (error != nullptr) {
+        *error = "MCP server '" + config.name + "' transport must be stdio or http";
+      }
+      return false;
+    }
+    if (!config.url.empty() && !config.command.empty()) {
+      if (error != nullptr) {
+        *error = "MCP server '" + config.name + "' must use either command or url, not both";
+      }
+      return false;
+    }
+    if (!config.url.empty()) {
+      if (transport == "stdio") {
+        if (error != nullptr) {
+          *error = "MCP server '" + config.name + "' transport stdio cannot use url";
+        }
+        return false;
+      }
+      if (config.url.size() > 4096 ||
+          config.url.find_first_of(" \t\r\n") != std::string::npos) {
+        if (error != nullptr) {
+          *error = "MCP server '" + config.name + "' url must be one URL without spaces";
+        }
+        return false;
+      }
+      ParsedUrl parsed;
+      if (!parse_url(config.url, &parsed) ||
+          (parsed.scheme != "http" && parsed.scheme != "https")) {
+        if (error != nullptr) {
+          *error = "MCP server '" + config.name + "' url must be an absolute http or https URL";
+        }
+        return false;
+      }
+    } else {
+      if (transport == "http") {
+        if (error != nullptr) {
+          *error = "MCP server '" + config.name + "' transport http needs a url";
+        }
+        return false;
+      }
+      if (config.command.empty() || config.command.size() > 4096) {
+        if (error != nullptr) *error = "MCP server '" + config.name + "' needs a command or url";
+        return false;
+      }
+    }
+    if (entry["headers"].is_object()) {
+      const std::size_t count = entry["headers"].fields().size();
+      if (count > 32) {
+        if (error != nullptr) {
+          *error = "MCP server '" + config.name + "' has too many headers";
+        }
+        return false;
+      }
+      for (const auto& item : entry["headers"].fields()) {
+        if (!valid_header_name(item.first) || !item.second.is_string() ||
+            item.second.as_string().size() > 4096 ||
+            item.second.as_string().find_first_of("\r\n") != std::string::npos) {
+          if (error != nullptr) {
+            *error = "MCP server '" + config.name + "' headers must be valid names and single-line strings";
+          }
+          return false;
+        }
+        config.headers.emplace_back(item.first, item.second.as_string());
+      }
+    }
+    config.auth_token_env = entry["auth_token_env"].as_string();
+    if (!config.auth_token_env.empty() &&
+        (config.auth_token_env.size() > 128 ||
+         config.auth_token_env.find_first_not_of(
+             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") !=
+             std::string::npos)) {
+      if (error != nullptr) {
+        *error = "MCP server '" + config.name + "' auth_token_env must be an environment variable name";
+      }
       return false;
     }
     if (entry["args"].is_array()) {
@@ -293,6 +446,15 @@ bool mcp_configs_from_json(const Json& value, std::vector<McpServerConfig>* out,
 McpClient::McpClient(McpServerConfig config) : config_(std::move(config)) {}
 
 McpClient::~McpClient() { stop(); }
+
+void McpClient::set_runtime(HttpFn http, UrlPolicy policy) {
+  http_ = std::move(http);
+  policy_ = std::move(policy);
+}
+
+void McpClient::set_sampler(std::function<Json(const Json&)> sampler) {
+  sampler_ = std::move(sampler);
+}
 
 bool McpClient::spawn(std::string* error) {
   if (config_.command.empty()) {
@@ -500,13 +662,22 @@ void McpClient::reader_loop() {
     }
     if (message["method"].is_string()) {
       if (message["id"].is_number()) {
-        // This client does not serve server-initiated requests. Answer with a
-        // protocol error so a server that asks for sampling cannot wait forever.
+        std::string sampling_error;
+        if (message["method"].as_string() == "sampling/createMessage" &&
+            sampler_) {
+          if (answer_server_request(message, &sampling_error)) continue;
+        } else {
+          sampling_error = "method not supported by ps5-harness";
+        }
+        // Answer every unserved server request with a protocol error so a
+        // server that asks for sampling cannot wait forever.
         Json reply = Json::object();
         reply["jsonrpc"] = "2.0";
         reply["id"] = message["id"];
         reply["error"]["code"] = -32601;
-        reply["error"]["message"] = "method not supported by ps5-harness";
+        reply["error"]["message"] = sampling_error.empty()
+                                        ? "method not supported by ps5-harness"
+                                        : sampling_error;
         std::string ignored;
         write_message(reply, &ignored);
       }
@@ -548,9 +719,171 @@ bool McpClient::write_message(const Json& message, std::string* error) {
   return true;
 }
 
+bool McpClient::post_http(const Json& message, int timeout_ms, Json* response,
+                          std::string* error) {
+  HttpRequest request;
+  request.method = "POST";
+  request.url = config_.url;
+  request.timeout_seconds = timeout_ms > 0 ? (timeout_ms / 1000) + 2 : 60;
+  request.max_body_bytes = 4u * 1024u * 1024u;
+  bool has_content_type = false;
+  bool has_accept = false;
+  bool has_authorization = false;
+  for (const auto& header : config_.headers) {
+    std::string name = header.first;
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    has_content_type = has_content_type || name == "content-type";
+    has_accept = has_accept || name == "accept";
+    has_authorization = has_authorization || name == "authorization";
+    request.headers.emplace_back(header.first, header.second);
+  }
+  if (!has_content_type) {
+    request.headers.emplace_back("Content-Type", "application/json");
+  }
+  if (!has_accept) {
+    request.headers.emplace_back("Accept", "application/json, text/event-stream");
+  }
+  if (!auth_token_.empty() && !has_authorization) {
+    request.headers.emplace_back("Authorization", "Bearer " + auth_token_);
+  }
+  request.body = message.dump();
+  const HttpResponse http_response = http_(request);
+  if (!http_response.error.empty()) {
+    if (error != nullptr) *error = "MCP HTTP request failed: " + http_response.error;
+    return false;
+  }
+  if (http_response.status < 200 || http_response.status >= 300) {
+    if (error != nullptr) {
+      *error = "MCP HTTP returned status " + std::to_string(http_response.status);
+    }
+    return false;
+  }
+  if (response == nullptr) return true;
+  std::vector<Json> messages;
+  if (!parse_http_messages(http_response.body, &messages, error)) return false;
+  for (const Json& item : messages) {
+    if (item.is_object() && item["id"].is_number() &&
+        static_cast<long long>(item["id"].as_number()) ==
+            static_cast<long long>(message["id"].as_number())) {
+      *response = item;
+      return true;
+    }
+  }
+  if (error != nullptr) *error = "MCP HTTP response did not contain the request id";
+  return false;
+}
+
+bool McpClient::answer_server_request(const Json& message, std::string* error) {
+  if (message["method"].as_string() != "sampling/createMessage") {
+    if (error != nullptr) *error = "method not supported by ps5-harness";
+    return false;
+  }
+  if (!sampler_) {
+    if (error != nullptr) *error = "sampling is not configured";
+    return false;
+  }
+  Json reply = Json::object();
+  reply["jsonrpc"] = "2.0";
+  reply["id"] = message["id"];
+  try {
+    reply["result"] = sampler_(message["params"]);
+  } catch (const std::exception& failure) {
+    if (error != nullptr) *error = std::string("sampling failed: ") + failure.what();
+    return false;
+  }
+  if (!reply["result"].is_object()) {
+    if (error != nullptr) *error = "sampling callback did not return an object";
+    return false;
+  }
+  if (http_transport()) {
+    Json ignored;
+    return post_http(reply, config_.call_timeout_ms, nullptr, error);
+  }
+  return write_message(reply, error);
+}
+
+bool McpClient::request_http(const std::string& method, const Json& params,
+                             int timeout_ms, Json* result, std::string* error) {
+  const long long id = next_id_++;
+  Json message = Json::object();
+  message["jsonrpc"] = "2.0";
+  message["id"] = id;
+  message["method"] = method;
+  if (params.is_object()) message["params"] = params;
+  std::vector<Json> messages;
+  HttpRequest request;
+  request.method = "POST";
+  request.url = config_.url;
+  request.timeout_seconds = timeout_ms > 0 ? (timeout_ms / 1000) + 2 : 60;
+  request.max_body_bytes = 4u * 1024u * 1024u;
+  bool has_content_type = false;
+  bool has_accept = false;
+  bool has_authorization = false;
+  for (const auto& header : config_.headers) {
+    std::string name = header.first;
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    has_content_type = has_content_type || name == "content-type";
+    has_accept = has_accept || name == "accept";
+    has_authorization = has_authorization || name == "authorization";
+    request.headers.emplace_back(header.first, header.second);
+  }
+  if (!has_content_type) {
+    request.headers.emplace_back("Content-Type", "application/json");
+  }
+  if (!has_accept) {
+    request.headers.emplace_back("Accept", "application/json, text/event-stream");
+  }
+  if (!auth_token_.empty() && !has_authorization) {
+    request.headers.emplace_back("Authorization", "Bearer " + auth_token_);
+  }
+  request.body = message.dump();
+  const HttpResponse http_response = http_(request);
+  if (!http_response.error.empty()) {
+    if (error != nullptr) *error = "MCP HTTP request failed: " + http_response.error;
+    return false;
+  }
+  if (http_response.status < 200 || http_response.status >= 300) {
+    if (error != nullptr) {
+      *error = "MCP HTTP returned status " + std::to_string(http_response.status);
+    }
+    return false;
+  }
+  if (!parse_http_messages(http_response.body, &messages, error)) return false;
+  for (const Json& item : messages) {
+    if (!item.is_object()) continue;
+    if (item["method"].is_string() && item["id"].is_number()) {
+      std::string server_error;
+      if (!answer_server_request(item, &server_error) && !server_error.empty()) {
+        // A server request that cannot be answered is reported, but does not
+        // hide a valid response for our own request that may follow.
+      }
+      continue;
+    }
+    if (item["id"].is_number() &&
+        static_cast<long long>(item["id"].as_number()) == id) {
+      if (item["error"].is_object()) {
+        if (error != nullptr) {
+          *error = item["error"]["message"].as_string("MCP error");
+        }
+        return false;
+      }
+      if (result != nullptr) *result = item["result"];
+      return true;
+    }
+  }
+  if (error != nullptr) {
+    *error = "MCP HTTP response did not answer " + method + " within " +
+             std::to_string(timeout_ms) + " ms";
+  }
+  return false;
+}
+
 bool McpClient::request(const std::string& method, const Json& params,
                         int timeout_ms, Json* result, std::string* error) {
   std::lock_guard<std::mutex> call(call_mutex_);
+  if (http_transport()) {
+    return request_http(method, params, timeout_ms, result, error);
+  }
   const long long id = next_id_++;
   Json message = Json::object();
   message["jsonrpc"] = "2.0";
@@ -601,6 +934,10 @@ bool McpClient::notify(const std::string& method, const Json& params) {
   message["method"] = method;
   if (params.is_object()) message["params"] = params;
   std::string ignored;
+  if (http_transport()) {
+    std::lock_guard<std::mutex> call(call_mutex_);
+    return post_http(message, config_.startup_timeout_ms, nullptr, &ignored);
+  }
   return write_message(message, &ignored);
 }
 
@@ -613,7 +950,32 @@ bool McpClient::start(std::string* error) {
 #endif
   stop();
   tools_.clear();
-  if (!spawn(error)) return false;
+  auth_token_.clear();
+  if (http_transport()) {
+    if (!http_) {
+      if (error != nullptr) *error = "no HTTP backend is available for this MCP server";
+      return false;
+    }
+    const UrlPolicy::Decision decision = policy_.check(config_.url);
+    if (!decision.allowed) {
+      if (error != nullptr) *error = "MCP url blocked by policy: " + decision.reason;
+      return false;
+    }
+    if (!config_.auth_token_env.empty()) {
+      const char* token = std::getenv(config_.auth_token_env.c_str());
+      if (token == nullptr || *token == '\0') {
+        if (error != nullptr) {
+          *error = "MCP auth environment variable is empty: " + config_.auth_token_env;
+        }
+        return false;
+      }
+      auth_token_ = token;
+    }
+    started_ = true;
+    closed_ = false;
+  } else if (!spawn(error)) {
+    return false;
+  }
 
   Json initialize = Json::object();
   initialize["protocolVersion"] = "2024-11-05";
@@ -713,7 +1075,8 @@ Json McpClient::call_tool(const std::string& tool, const Json& arguments,
 
 std::size_t start_mcp_servers(
     const std::vector<McpServerConfig>& configs, bool plan_mode,
-    std::vector<std::shared_ptr<McpClient>>* clients, const LogFn& log) {
+    std::vector<std::shared_ptr<McpClient>>* clients, const LogFn& log,
+    const McpRuntime& runtime) {
   clients->clear();
   if (configs.empty()) return 0;
   if (plan_mode) {
@@ -725,6 +1088,8 @@ std::size_t start_mcp_servers(
   }
   for (const McpServerConfig& config : configs) {
     auto client = std::make_shared<McpClient>(config);
+    client->set_runtime(runtime.http, runtime.policy);
+    client->set_sampler(runtime.sampler);
     std::string error;
     if (!client->start(&error)) {
       if (log) log("mcp '" + config.name + "': " + error);

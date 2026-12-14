@@ -5,17 +5,24 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "ps5h/core.h"
 #include "ps5h/json.h"
 #include "ps5h/mcp.h"
+#include "ps5h/net.h"
+#include "ps5h/policy.h"
 
 using namespace ps5h;
 
@@ -27,6 +34,178 @@ std::string make_temp_dir() {
   assert(made != nullptr);
   return std::string(made);
 }
+
+// A small HTTP/1.1 MCP fixture. It runs in the test process so the HTTP
+// transport is exercised over a real socket and the Authorization header is
+// observable without a second executable or a network dependency.
+class HttpMcpFixture {
+ public:
+  HttpMcpFixture() {
+    net::ensure();
+    listener_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    assert(net::valid(listener_));
+    net::set_reuseaddr(listener_);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = 0;
+    assert(::bind(listener_, reinterpret_cast<sockaddr*>(&address),
+                  sizeof address) == 0);
+    assert(::listen(listener_, 8) == 0);
+    socklen_t length = sizeof address;
+    assert(::getsockname(listener_, reinterpret_cast<sockaddr*>(&address),
+                         &length) == 0);
+    port_ = ntohs(address.sin_port);
+    thread_ = std::thread([this] { serve(); });
+  }
+
+  ~HttpMcpFixture() {
+    stopping_ = true;
+    net::shutdown_socket(listener_);
+    net::close_socket(listener_);
+    if (thread_.joinable()) thread_.join();
+  }
+
+  int port() const { return port_; }
+
+  std::string last_authorization() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return last_authorization_;
+  }
+
+ private:
+  void serve() {
+    while (!stopping_) {
+      sockaddr_in peer{};
+      socklen_t peer_length = sizeof peer;
+      const net::Socket fd =
+          ::accept(listener_, reinterpret_cast<sockaddr*>(&peer), &peer_length);
+      if (!net::valid(fd)) break;
+      std::string request;
+      char buffer[4096];
+      std::size_t header_end = std::string::npos;
+      while (header_end == std::string::npos) {
+        const int got = ::recv(fd, buffer, sizeof buffer, 0);
+        if (got <= 0) break;
+        request.append(buffer, static_cast<std::size_t>(got));
+        header_end = request.find("\r\n\r\n");
+      }
+      std::size_t content_length = 0;
+      if (header_end != std::string::npos) {
+        const std::string headers = request.substr(0, header_end);
+        const std::string auth = header_value(headers, "authorization");
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          last_authorization_ = auth;
+        }
+        const std::string length = header_value(headers, "content-length");
+        if (!length.empty()) content_length = std::strtoul(length.c_str(), nullptr, 10);
+        while (request.size() < header_end + 4 + content_length) {
+          const int got = ::recv(fd, buffer, sizeof buffer, 0);
+          if (got <= 0) break;
+          request.append(buffer, static_cast<std::size_t>(got));
+        }
+      }
+      const std::string body = header_end == std::string::npos
+                                   ? std::string()
+                                   : request.substr(header_end + 4, content_length);
+      respond(fd, body);
+      net::close_socket(fd);
+    }
+  }
+
+  static std::string header_value(const std::string& headers,
+                                  const std::string& wanted) {
+    std::size_t start = 0;
+    while (start < headers.size()) {
+      const std::size_t end = headers.find("\r\n", start);
+      const std::string line = headers.substr(
+          start, end == std::string::npos ? std::string::npos : end - start);
+      const std::size_t colon = line.find(':');
+      if (colon != std::string::npos) {
+        std::string name = line.substr(0, colon);
+        for (char& c : name) {
+          c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (name == wanted) {
+          std::string value = line.substr(colon + 1);
+          while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
+            value.erase(value.begin());
+          }
+          return value;
+        }
+      }
+      if (end == std::string::npos) break;
+      start = end + 2;
+    }
+    return std::string();
+  }
+
+  void respond(net::Socket fd, const std::string& body) {
+    Json request;
+    try {
+      request = Json::parse(body);
+    } catch (const JsonError&) {
+      write_response(fd, 400, "application/json", "{}");
+      return;
+    }
+    const std::string method = request["method"].as_string();
+    if (method.empty()) {
+      write_response(fd, 202, "application/json", "");
+      return;
+    }
+    Json reply = Json::object();
+    reply["jsonrpc"] = "2.0";
+    reply["id"] = request["id"];
+    if (method == "initialize") {
+      reply["result"]["protocolVersion"] = "2024-11-05";
+      reply["result"]["capabilities"]["tools"] = Json::object();
+      reply["result"]["serverInfo"]["name"] = "http-fixture";
+    } else if (method == "tools/list") {
+      Json tool = Json::object();
+      tool["name"] = "echo";
+      tool["description"] = "Echo over HTTP.";
+      tool["inputSchema"] = Json::parse(
+          "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}}}");
+      reply["result"]["tools"].push_back(tool);
+    } else if (method == "tools/call") {
+      Json item = Json::object();
+      item["type"] = "text";
+      item["text"] = "http echo: " + request["params"]["arguments"]["text"].as_string();
+      reply["result"]["content"].push_back(item);
+      std::string sse = "event: message\ndata: " + reply.dump() + "\n\n";
+      write_response(fd, 200, "text/event-stream", sse);
+      return;
+    } else {
+      reply["error"]["code"] = -32601;
+      reply["error"]["message"] = "method not found";
+    }
+    write_response(fd, 200, "application/json", reply.dump());
+  }
+
+  static void write_response(net::Socket fd, int status,
+                             const std::string& type, const std::string& body) {
+    const std::string header =
+        "HTTP/1.1 " + std::to_string(status) + " OK\r\n" +
+        "Content-Type: " + type + "\r\nContent-Length: " +
+        std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
+    const std::string full = header + body;
+    std::size_t sent = 0;
+    while (sent < full.size()) {
+      const int wrote = static_cast<int>(
+          ::send(fd, full.data() + sent, static_cast<int>(full.size() - sent), 0));
+      if (wrote <= 0) break;
+      sent += static_cast<std::size_t>(wrote);
+    }
+  }
+
+  net::Socket listener_ = net::kInvalid;
+  int port_ = 0;
+  std::atomic<bool> stopping_{false};
+  std::thread thread_;
+  mutable std::mutex mutex_;
+  std::string last_authorization_;
+};
 
 bool file_exists(const std::string& path) {
   FILE* file = std::fopen(path.c_str(), "rb");
@@ -87,6 +266,18 @@ void test_config() {
                                             "\"call_timeout_ms\":10}]"),
                                 &servers, &error));
   assert(!mcp_configs_from_json(Json::parse("{}"), &servers, &error));
+
+  Json http = Json::parse(
+      "[{\"name\":\"remote\",\"url\":\"https://example.com/mcp\","
+      "\"auth_token_env\":\"MCP_TOKEN\",\"headers\":{\"X-Client\":\"ps5h\"}}]");
+  assert(mcp_configs_from_json(http, &servers, &error));
+  assert(servers[0].url == "https://example.com/mcp");
+  assert(servers[0].command.empty());
+  assert(servers[0].auth_token_env == "MCP_TOKEN");
+  assert(servers[0].headers.size() == 1);
+  assert(!mcp_configs_from_json(
+      Json::parse("[{\"name\":\"x\",\"url\":\"ftp://example.com/mcp\"}]"),
+      &servers, &error));
 }
 
 void test_discovery_and_calls(const std::string& fixture) {
@@ -293,6 +484,93 @@ void test_plan_mode_name() {
   assert(!is_mcp_tool_name("mcp_"));
 }
 
+void test_http_transport() {
+  HttpMcpFixture fixture;
+  McpServerConfig config;
+  config.name = "http";
+  config.url = "http://127.0.0.1:" + std::to_string(fixture.port()) + "/mcp";
+  config.auth_token_env = "PS5H_MCP_HTTP_TOKEN";
+  config.startup_timeout_ms = 3000;
+  config.call_timeout_ms = 3000;
+  config.headers.emplace_back("X-Client", "ps5h-test");
+#if defined(_WIN32)
+  _putenv_s("PS5H_MCP_HTTP_TOKEN", "test-token");
+#else
+  ::setenv("PS5H_MCP_HTTP_TOKEN", "test-token", 1);
+#endif
+
+  UrlPolicy policy;
+  policy.https_only = false;
+  policy.deny_private_ranges = false;
+  McpClient client(config);
+  client.set_runtime(make_http_client(), policy);
+  std::string error;
+  assert(client.start(&error));
+  assert(error.empty());
+  assert(client.tools().size() == 1);
+  assert(fixture.last_authorization() == "Bearer test-token");
+
+  const Json echoed = client.call_tool("echo", Json::parse("{\"text\":\"hi\"}"), &error);
+  assert(error.empty());
+  assert(echoed["content"][0]["text"].as_string() == "http echo: hi");
+  client.stop();
+
+  // A strict policy refuses cleartext before a socket is opened.
+  McpClient strict(config);
+  strict.set_runtime(make_http_client(), UrlPolicy{});
+  error.clear();
+  assert(!strict.start(&error));
+  assert(error.find("blocked by policy") != std::string::npos);
+
+  // A closed endpoint must return a transport error, not a hang.
+  config.url = "http://127.0.0.1:1/mcp";
+  McpClient unreachable(config);
+  unreachable.set_runtime(make_http_client(), policy);
+  error.clear();
+  assert(!unreachable.start(&error));
+  assert(!error.empty());
+}
+
+void test_sampling(const std::string& fixture) {
+  const std::string root = make_temp_dir();
+  const std::string marker = root + "/sampling-answer.json";
+  McpServerConfig config;
+  config.name = "sampling";
+  config.command = fixture;
+  config.args = {"--sampling", "--sampling-marker", marker};
+  config.startup_timeout_ms = 5000;
+  config.call_timeout_ms = 5000;
+  bool called = false;
+  McpClient client(config);
+  client.set_sampler([&called](const Json& params) -> Json {
+    called = true;
+    assert(params["messages"].is_array());
+    Json result = Json::object();
+    result["role"] = "assistant";
+    result["content"]["type"] = "text";
+    result["content"]["text"] = "sampled answer";
+    return result;
+  });
+  std::string error;
+  assert(client.start(&error));
+  for (int attempt = 0; attempt < 100 && !file_exists(marker); ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  assert(called);
+  assert(file_exists(marker));
+  std::string answer;
+  FILE* file = std::fopen(marker.c_str(), "rb");
+  assert(file != nullptr);
+  char buffer[4096];
+  const std::size_t got = std::fread(buffer, 1, sizeof buffer - 1, file);
+  std::fclose(file);
+  buffer[got] = '\0';
+  answer = buffer;
+  assert(answer.find("9001") != std::string::npos);
+  assert(answer.find("sampled answer") != std::string::npos);
+  client.stop();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -308,6 +586,8 @@ int main(int argc, char** argv) {
   test_plan_mode_does_not_start(argv[1]);
   test_plan_mode_gate();
   test_plan_mode_name();
+  test_http_transport();
+  test_sampling(argv[1]);
   std::printf("mcp_test: ok\n");
   return 0;
 }
