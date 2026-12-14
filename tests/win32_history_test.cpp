@@ -219,7 +219,9 @@ class StubProvider {
   std::atomic<int> requests_{0};
 };
 
-bool painted_non_background(const HistoryPanel& panel) {
+// Paints row zero through the parent's WM_DRAWITEM handler, as the listbox
+// does, and scans the memory bitmap for a pixel of the wanted color.
+bool painted_with(HWND window, COLORREF wanted) {
   HDC screen = GetDC(nullptr);
   assert(screen != nullptr);
   HDC memory = CreateCompatibleDC(screen);
@@ -235,13 +237,13 @@ bool painted_non_background(const HistoryPanel& panel) {
   item.itemID = 0;
   item.hDC = memory;
   item.rcItem = RECT{0, 0, 220, 62};
-  assert(panel.draw(item));
+  assert(SendMessageW(window, WM_DRAWITEM, 0,
+                      reinterpret_cast<LPARAM>(&item)) == TRUE);
   bool painted = false;
   for (int y = 2; y < 60 && !painted; y += 2) {
     for (int x = 2; x < 210; x += 2) {
       const COLORREF color = GetPixel(memory, x, y);
-      if (color != CLR_INVALID && color != RGB(0, 0, 0) &&
-          color != RGB(11, 17, 28)) {
+      if (color == wanted) {
         painted = true;
         break;
       }
@@ -342,7 +344,8 @@ int main() {
   assert(SendMessageW(panel.control(), LB_GETCOUNT, 0, 0) == 2);
   assert(SendMessageW(panel.control(), LB_GETCURSEL, 0, 0) ==
          static_cast<LRESULT>(-1));
-  assert(painted_non_background(panel));
+  // Row zero is not active yet: its text renders on the panel background.
+  assert(painted_with(window, RGB(238, 244, 255)));
 
   // A real selection notification to the parent window. This is the same
   // LBN_SELCHANGE the listbox sends on a click, and the handler calls the same
@@ -359,6 +362,8 @@ int main() {
   assert(SendMessageW(panel.control(), LB_GETCURSEL, 0, 0) == 0);
   assert(panel.selected_id().empty());
   assert(panel.rows()[0].active);
+  // The reopened row now paints with the active fill, not the background.
+  assert(painted_with(window, RGB(16, 35, 60)));
 
   std::string turn_error;
   bool streamed = false;
