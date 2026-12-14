@@ -144,9 +144,13 @@ The answer has `self`, `count` and one row per peer:
 Hand a task to another session:
 
 ```bash
-./build/harness --config mac-mesh.json --call peer_ask \
+./build/harness --config mac-mesh.json --network --call peer_ask \
   --args '{"peer":"ps5","task":"List /data/homebrew and report the file count."}'
 ```
+
+`peer_ask` is a network tool. Add `--network` when the node runs in
+`workspace-write` or `read-only`, because network is off by default in those
+modes. The receiving node also needs `--network` if its task uses network tools.
 
 Inside a chat, the model can call the same tools. Ask it to "list the peer
 sessions, then ask the console session how many files are in /data/homebrew".
