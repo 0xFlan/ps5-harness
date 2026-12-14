@@ -804,7 +804,7 @@ Json PermissionManager::status() const {
                     : (settings_.mode == SandboxMode::WorkspaceWrite
                            ? "Workspace write"
                            : "Full access");
-  if (no_sandbox && settings_.mode != SandboxMode::FullAccess) {
+  if (no_sandbox) {
     out["label"] = out["label"].as_string() + " (unsandboxed)";
   }
   out["approval_policy"] = approval_policy_name(settings_.approvals);
