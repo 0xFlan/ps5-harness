@@ -172,7 +172,16 @@ bool process_alive(long long pid) {
   return alive;
 #else
   if (pid <= 0) return false;
-  return ::kill(static_cast<pid_t>(pid), 0) == 0;
+  const pid_t child = static_cast<pid_t>(pid);
+  // Reap an exited direct child. Otherwise it stays a zombie and kill(pid, 0)
+  // succeeds, which makes a rejected launch wait for the full startup timeout.
+  int status = 0;
+  pid_t result = 0;
+  do {
+    result = ::waitpid(child, &status, WNOHANG);
+  } while (result < 0 && errno == EINTR);
+  if (result == child) return false;
+  return result == 0;
 #endif
 }
 

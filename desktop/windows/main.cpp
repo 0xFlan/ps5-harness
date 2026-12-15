@@ -2022,7 +2022,8 @@ void control_tick() {
                  g_last_state["provider"]["model"].as_string("none").c_str(),
                  g_control_expected_model.c_str(), g_history.rows().size(),
                  g_control_rollback_seen ? 1 : 0,
-                 g_control_access_posts.load(), window_text(g_status).c_str());
+                 g_control_access_posts.load(),
+                 window_text(g_status).c_str());
     control_fail(control_timeout_reason(g_control_step));
     return;
   }
@@ -3001,9 +3002,9 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
       button(L"Compute", kIdCompute);
       button(L"Model", kIdModel);
       button(L"Refresh", kIdRefresh);
-      button(L"Use", kIdUse);
-      button(L"Stop compute", kIdStop);
-      button(L"Return to provider", kIdReturn);
+      g_use = button(L"Use", kIdUse);
+      g_stop = button(L"Stop compute", kIdStop);
+      g_return = button(L"Return to provider", kIdReturn);
       g_status = make(L"STATIC", L"Starting native desktop...",
                       SS_RIGHT | SS_NOPREFIX | SS_ENDELLIPSIS | SS_CENTERIMAGE,
                       0, 2002, g_font_small);
