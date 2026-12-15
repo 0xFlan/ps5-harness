@@ -2,11 +2,10 @@
 
 [github.com/0xFlan/ps5-harness](https://github.com/0xFlan/ps5-harness) · MIT
 
-PS5 Harness is a local AI agent for a jailbroken PlayStation 5, macOS, Windows
-and Linux. It connects a model to a project folder and gives the model tools to
+PS5 Harness is a local AI agent for a jailbroken PlayStation 5 consoles, macOS, Windows
+and Linux machines. It connects a model to a project folder and gives the model tools to
 read, write, search, run commands, use skills and work with other harness nodes.
 
-The harness runs on your machine. It has no project-operated backend.
 
 ## Features
 
