@@ -11,8 +11,9 @@ read, write, search, run commands, use skills and work with other harness nodes.
 
 - **Run on four platforms.** The same agent core runs on PS5, macOS, Windows
   and Linux.
-- **Use the model you want.** Select any OpenAI-compatible endpoint, or run the
-  built-in llama.cpp model on the console.
+- **Use the model you want.** Select any OpenAI-compatible endpoint, switch
+  model at runtime, set the reply budget and pass a reasoning effort, or run
+  the built-in llama.cpp model on the console.
 - **Control access.** Pick read-only, workspace-write or full-access. Pick
   manual, smart or no approvals. Set network access and domain rules.
 - **Work with real files.** List, read, search, write, edit, move and delete
@@ -190,7 +191,7 @@ cloud key and no second app. See [Run the model on the console](#run-the-model-o
 | Web | `web_search`, `browser_open`, `browser_find`, `browser_links` |
 | Media | `media_transcribe`, `media_vision`, `image_generate`, `speech_generate` |
 | Checkpoints | `checkpoint_create`, `checkpoint_list`, `checkpoint_diff`, `checkpoint_rewind` |
-| Skills | `skill` |
+| Skills | `skill`, `skill_save` |
 | Memory | `memory`, `memory_recall` |
 | Agents | `delegate`, `swarm` |
 | LAN | `peer_list`, `peer_ask`, `peer_discover` |
@@ -212,6 +213,7 @@ The registry lists exactly the tools available to the model.
 | `model.api_key_file` | Local key file path. |
 | `model.temperature` | Value from 0 to 2. |
 | `model.max_tokens` | Reply limit. Zero leaves the field unset. |
+| `model.reasoning_effort` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Empty leaves the provider default. |
 | `sandbox` | `read-only`, `workspace-write` or `full-access`. |
 | `approvals` | `manual`, `smart` or `never`. |
 | `network` | Enable network access for the shell. |
@@ -263,7 +265,13 @@ Lifecycle hooks use the `hooks` array in the config. Events are `session_start`,
 ## Skills and MCP
 
 A skill is a folder with a `SKILL.md` file. The model can list skills, load one
-and read its resources. Six built-in skill packs work on a fresh install.
+and read its resources. It can also create a new local skill with `skill_save`
+(`action=create`) and improve an existing local skill with `action=update`
+after loading it; only `SKILL.md` is written inside the configured skills
+folder, built-in names stay read-only, and read-only or plan mode refuses the
+write. Six built-in skill packs work on a fresh install. Desktop runs keep
+local skills in `~/.ps5h/skills` unless `skills_dir` or `--skills` sets another
+folder.
 
 MCP servers use stdio or HTTP. Each server gets a startup handshake and a
 `tools/list` request. Tools appear as `mcp_<server>_<tool>`. Use
@@ -317,9 +325,25 @@ use `peer_list`, `peer_ask` or the Tools panel.
 
 A node with `--local-model --share-compute` can offer its on-device model to
 linked peers. A peer can use that model with `--compute-peer` or the Compute
-panel. Model compute is shared. Files, tools and session content stay on the
-caller. Peer calls use the network, so start the caller with `--network` when
-it runs in `workspace-write` or `read-only`.
+panel. Use `--compute-peer auto` or **Auto (LAN pool)** to try every reachable
+shared peer and fail over when one is busy or offline. A node can link up to 64
+peers, so a mixed LAN of 20 or more PS5, Mac, Windows and Linux machines can
+share compute and call each other's sessions directly with `peer_ask`. Model
+compute is shared. Files, tools and session content stay on the caller. Peer
+calls use the network, so start the caller with `--network` when it runs in
+`workspace-write` or `read-only`.
+
+The browser **Peers** and **Compute** panels and the native **Tools** and
+**Compute** sections use the same API. **Check now** probes every peer; **Ask**
+sends one task to the selected peer through `POST /api/peers/ask`. **Auto (LAN
+pool)** stays visible while a peer link exists and is disabled until a shared
+compute peer answers; **Use** selects Auto or a named peer, and **Stop** returns
+to the configured provider. Peer tokens stay in the backend.
+
+The PS5 does not need a local model or an API key. Start it with
+`config.console.json` to use any HTTPS endpoint, or restart with
+`--local-model` when you want the on-console option. The Model panel refuses a
+switch to the on-console model when the node was started without it.
 
 ```bash
 ./build/harness --local-model --local-model-path model.gguf \
@@ -339,7 +363,11 @@ Pass `--workspace /absolute/path` to open a project. Set `PS5H_WORKSPACE` when
 a launcher starts the app without arguments.
 
 The desktop app has Workspace, Activity, Tools, Compute and Model sections. It
-uses the native toolkit for every screen.
+uses the native toolkit for every screen. The macOS sidebar also has native
+Model, Effort and Reasoning pickers and an **Open folder…** control that
+restarts the backend on the chosen project. Native Tools sends peer tasks
+through `POST /api/peers/ask`; native Compute exposes **Auto (LAN pool)**, named
+compute peers, **Use** and **Stop**.
 
 ## Browser workspace
 
@@ -399,6 +427,14 @@ and [`platform/ps5/BUILD.md`](platform/ps5/BUILD.md).
 
 The Windows build runs in CI with MSYS2 and `-Werror`. The macOS and Linux desktop
 bundles build with their native toolkits.
+
+`make test` covers `POST /api/peers/ask` in `server_test` (validation, token
+privacy, success, timeout clamp and peer failure), the shared peer/compute
+picker helpers in `desktop_model_test`, and the PS5 controls browser test when
+Node and Chrome are installed. The macOS `--control-test` and the Win32
+`--controls-test` drive a loopback test peer through Compute **Auto (LAN pool)**
+and Tools **Ask** in addition to the model and access controls. Run the Win32
+control test on Windows or with `make win32-wine-test`.
 
 ## Documentation
 

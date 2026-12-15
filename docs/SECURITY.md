@@ -93,13 +93,19 @@ test that proves it must ship with the change.
     bundled files. Names are restricted, every path is canonicalised and must
     stay inside that skill's directory, and secret-named paths are denied.
     Loading a skill registers no tool and changes no root, URL policy, secret
-    or delegation limit. A profile cannot set `skills_dir`. Built-in packs are
-    compiled-in first-party text, contain no executable content and are
-    overridden by a disk pack with the same name; they are not an audit of any
-    external project that shares a name.
+    or delegation limit. The `skill_save` tool writes only `SKILL.md` inside a
+    valid skill directory, atomically, with a 256 KiB size cap; it refuses
+    existing names on create, requires a local skill on update, refuses
+    built-in names and writes nothing outside the configured skills root. It
+    is a mutating tool: read-only mode refuses it and plan mode removes it.
+    A profile cannot set `skills_dir`. Built-in packs are compiled-in
+    first-party text, contain no executable content and are overridden by a
+    disk pack with the same name; they are not an audit of any external
+    project that shares a name.
 12. **Plan mode is enforced by the registry.** `--plan` removes `fs_write`,
-    `fs_edit`, `fs_mkdir`, `fs_move`, `fs_delete`, `http_get`, `download` and all
-    endpoint/plugin tools before any model or delegated child can call them.
+    `fs_edit`, `fs_mkdir`, `fs_move`, `fs_delete`, `skill_save`, `http_get`,
+    `download` and all endpoint/plugin tools before any model or delegated
+    child can call them.
     The prompt overlay is guidance; the missing tool is the control. A
     read-only run still uses the same canonicalised roots, secret denial,
     deadlines and delegation depth. `fs_search`, `hexdump` and `sysctl` are

@@ -850,6 +850,48 @@ void test_skill_and_edit_tools() {
   const CommandResult secret = call("skill", secret_args);
   assert(secret.output.find("denied") != std::string::npos);
 
+  // The model can save a new local skill and improve it later. The skills root
+  // is outside the workspace roots, but skill_save is confined to it.
+  Json create_skill = Json::object();
+  create_skill["action"] = "create";
+  create_skill["name"] = "cli-created";
+  create_skill["description"] = "Created by the CLI test";
+  create_skill["instructions"] = "First check the build.\n";
+  const CommandResult created_skill = call("skill_save", create_skill);
+  assert(created_skill.exit_code == 0);
+  assert(created_skill.output.find("\"error\"") == std::string::npos);
+  assert(read_text_file(skills + "/cli-created/SKILL.md")
+             .find("description: Created by the CLI test") !=
+         std::string::npos);
+
+  Json created_load_args = Json::object();
+  created_load_args["name"] = "cli-created";
+  const CommandResult created_loaded = call("skill", created_load_args);
+  assert(created_loaded.output.find("First check the build.") !=
+         std::string::npos);
+
+  Json update_skill = Json::object();
+  update_skill["action"] = "update";
+  update_skill["name"] = "cli-created";
+  update_skill["instructions"] = "Run the build, then the tests.\n";
+  const CommandResult updated_skill = call("skill_save", update_skill);
+  assert(updated_skill.exit_code == 0);
+  assert(updated_skill.output.find("\"error\"") == std::string::npos);
+  const CommandResult updated_loaded = call("skill", created_load_args);
+  assert(updated_loaded.output.find("Run the build, then the tests.") !=
+         std::string::npos);
+  assert(updated_loaded.output.find("Created by the CLI test") !=
+         std::string::npos);
+
+  const CommandResult duplicate_skill = call("skill_save", create_skill);
+  assert(duplicate_skill.output.find("already exists") != std::string::npos);
+
+  const CommandResult read_only_skill = run_command(
+      base + " --sandbox read-only --call skill_save --args " +
+      quote(create_skill.dump()));
+  assert(read_only_skill.exit_code != 0);
+  assert(read_only_skill.output.find("read-only") != std::string::npos);
+
   Json edit_args = Json::object();
   edit_args["path"] = target;
   edit_args["old"] = "old";
@@ -1146,6 +1188,8 @@ void test_plan_mode_read_only() {
   bool saw_swarm = false;
   bool saw_peer_ask = false;
   bool saw_peer_list = false;
+  bool saw_skill = false;
+  bool saw_skill_save = false;
   for (const Json& tool : first["tools"].items()) {
     const std::string name = tool["function"]["name"].as_string();
     if (name == "fs_write") saw_fs_write = true;
@@ -1157,11 +1201,15 @@ void test_plan_mode_read_only() {
     if (name == "swarm") saw_swarm = true;
     if (name == "peer_ask") saw_peer_ask = true;
     if (name == "peer_list") saw_peer_list = true;
+    if (name == "skill") saw_skill = true;
+    if (name == "skill_save") saw_skill_save = true;
   }
   assert(!saw_fs_write);
   assert(!saw_fs_edit);
   assert(!saw_download);
   assert(!saw_http);
+  assert(!saw_skill_save);
+  assert(saw_skill);
   assert(saw_tree);
   assert(saw_recon);
   assert(saw_swarm);
@@ -1178,6 +1226,8 @@ void test_plan_mode_read_only() {
   assert(tools.output.find("  env_info  (") != std::string::npos);
   assert(tools.output.find("  swarm  (") != std::string::npos);
   assert(tools.output.find("  peer_list  (") != std::string::npos);
+  assert(tools.output.find("  skill  (") != std::string::npos);
+  assert(tools.output.find("  skill_save  (") == std::string::npos);
   assert(tools.output.find("  peer_ask  (") == std::string::npos);
   assert(tools.output.find("  fs_write  (") == std::string::npos);
   assert(tools.output.find("  fs_edit  (") == std::string::npos);

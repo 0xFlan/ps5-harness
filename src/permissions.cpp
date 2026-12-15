@@ -177,8 +177,8 @@ bool read_only_write_tool(const std::string& name) {
   if (name.rfind("mcp_", 0) == 0) return true;
   return name == "fs_write" || name == "fs_edit" || name == "fs_mkdir" ||
          name == "fs_move" || name == "fs_delete" || name == "download" ||
-         name == "memory" || name == "peer_ask" || name == "screen_press" ||
-         name == "screen_type" || name == "screen_flow" ||
+         name == "memory" || name == "skill_save" || name == "peer_ask" ||
+         name == "screen_press" || name == "screen_type" || name == "screen_flow" ||
          name == "save_mount" || name == "save_patch" ||
          name == "save_unmount" || name == "checkpoint_create" ||
          name == "checkpoint_rewind" || name == "session_fork" ||
@@ -827,7 +827,18 @@ void PermissionManager::set_terminal_prompt() {
 #endif
 }
 
+void PermissionManager::set_mode(SandboxMode mode) {
+  std::lock_guard<std::mutex> lock(settings_mutex_);
+  settings_.mode = mode;
+}
+
+void PermissionManager::set_approvals(ApprovalPolicy policy) {
+  std::lock_guard<std::mutex> lock(settings_mutex_);
+  settings_.approvals = policy;
+}
+
 Json PermissionManager::status() const {
+  std::lock_guard<std::mutex> lock(settings_mutex_);
   Json out = Json::object();
   const std::string backend_name = backend();
   const bool enforced = sandbox_confines();

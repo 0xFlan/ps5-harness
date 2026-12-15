@@ -107,7 +107,15 @@ int main() {
   assert(loaded.load(path, options.system_prompt, &error));
   assert(loaded.message_count() == session.message_count());
   assert(loaded.compactions == session.compactions);
+  assert(loaded.context_chars == session.context_chars);
   assert(loaded.messages[0]["content"].as_string() == options.system_prompt);
+
+  // A large-model transcript budget survives save and load instead of falling
+  // back to the fixed default.
+  session.context_chars = 5000000;
+  assert(session.save(path, &error));
+  assert(loaded.load(path, options.system_prompt, &error));
+  assert(loaded.context_chars == 5000000);
 
   // An empty path means "do not persist", not an error.
   assert(session.save("", &error));

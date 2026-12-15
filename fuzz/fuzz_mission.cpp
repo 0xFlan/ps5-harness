@@ -8,6 +8,7 @@
 #include <string>
 
 #include "ps5h/mission.h"
+#include "ps5h/model_limits.h"
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
   std::string text;
@@ -23,8 +24,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     std::abort();
   }
   for (const ps5h::MissionStep& step : loaded.mission.steps) {
-    if (step.max_steps < 0 || step.max_steps > 64 ||
-        step.max_tokens < 0 || step.max_tokens > 32768) {
+    if (step.max_steps < 0 || step.max_steps > ps5h::kProtocolMaxSteps ||
+        step.max_tokens < 0 ||
+        step.max_tokens > ps5h::kProtocolMaxOutputTokens) {
       std::abort();
     }
     if (step.swarm.size() > 8) {
@@ -38,8 +40,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
     for (const ps5h::SwarmTask& lane : step.swarm) {
       if (lane.profile.empty() || lane.task.empty() || lane.task.size() > 8192 ||
-          lane.max_steps < 0 || lane.max_steps > 64 || lane.max_tokens < 0 ||
-          lane.max_tokens > 32768) {
+          lane.max_steps < 0 || lane.max_steps > ps5h::kProtocolMaxSteps ||
+          lane.max_tokens < 0 ||
+          lane.max_tokens > ps5h::kProtocolMaxOutputTokens) {
         std::abort();
       }
     }

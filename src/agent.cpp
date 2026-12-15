@@ -11,6 +11,7 @@
 #include <vector>
 
 namespace ps5h {
+
 Agent::Agent(ModelConfig config, HttpFn http, ToolRegistry& registry, EnvFn env, LogFn log,
              LogFn say, UrlPolicy policy, SecretSet secrets, RuntimeBudget budget)
     : config_(std::move(config)),
@@ -36,6 +37,13 @@ void Agent::set_compute_token(const std::string& token) {
   if (!token.empty()) secrets_.add(token);
 }
 
+void Agent::set_compute_routes(std::vector<ComputeRoute> routes) {
+  compute_routes_ = std::move(routes);
+  for (const ComputeRoute& route : compute_routes_) {
+    if (!route.token.empty()) secrets_.add(route.token);
+  }
+}
+
 Json Agent::completion(const Json& messages, AgentRunStats* stats,
                        bool include_tools, const AgentOptions* options) {
   if (!http_) {
@@ -50,12 +58,37 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
     return Json();
   }
 
+  // An automatic pool uses several fixed /api/compute/v1 routes. The proxy is
+  // non-streaming, so a compute turn asks for one JSON completion and emits its
+  // final text once; this also lets a failed route move to the next peer before
+  // any text reaches the person.
+  const bool pooled_compute = !compute_routes_.empty();
+  const bool peer_compute = pooled_compute || !config_.compute_peer.empty();
+  const bool wants_stream =
+      options != nullptr && static_cast<bool>(options->on_stream);
+  const bool streaming = wants_stream && !peer_compute;
+
   Json body = Json::object();
   body["model"] = config_.model;
   body["messages"] = messages;
   body["temperature"] = config_.temperature;
-  if (config_.max_tokens > 0) {
-    body["max_tokens"] = static_cast<long long>(config_.max_tokens);
+  // The reply limit follows the model's own published ceiling. No fixed
+  // harness constant lowers it; the wire format is the only hard ceiling.
+  std::string capped_field;
+  const int reply_limit = effective_max_output_tokens(
+      config_.max_tokens, config_.max_output_tokens, &capped_field);
+  if (!capped_field.empty()) {
+    log_("model metadata caps " + capped_field + " at " +
+         std::to_string(reply_limit));
+  }
+  if (reply_limit > 0) {
+    body["max_tokens"] = static_cast<long long>(reply_limit);
+  }
+  // The on-device model and the raw compute proxy do not share the provider
+  // field set, so only a direct cloud request carries this hint.
+  if (!config_.reasoning_effort.empty() && !config_.local_model &&
+      !peer_compute) {
+    body["reasoning_effort"] = config_.reasoning_effort;
   }
   if (include_tools) {
     Json tools = registry_.schema_list();
@@ -64,7 +97,6 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
       body["tool_choice"] = "auto";
     }
   }
-  const bool streaming = options != nullptr && static_cast<bool>(options->on_stream);
   if (streaming) {
     body["stream"] = true;
     // Ask compatible providers to include the final usage frame. A provider
@@ -80,27 +112,29 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
   }
   request.url += "/chat/completions";
 
-  const bool peer_compute = !config_.compute_peer.empty();
   // A local model runs in this process. It is deliberately a separate path
   // from the provider policy: it may be cleartext loopback, but only with an
   // explicit port and the /v1 base path, and it never receives a key.
   if (peer_compute) {
-    // The peer route is built by the server from a validated PeerLink. It is
-    // not a general private-network exception: only the fixed compute path is
-    // accepted, and the peer's bearer token is the only credential sent.
-    ParsedUrl parsed;
-    if (!parse_url(request.url, &parsed) ||
-        (parsed.scheme != "http" && parsed.scheme != "https") ||
-        parsed.host.empty() || parsed.path != "/api/compute/v1/chat/completions") {
-      log_("peer compute endpoint rejected: expected /api/compute/v1");
-      return Json();
+    // A single peer route is built by the server from a validated PeerLink. It
+    // is not a general private-network exception: only the fixed compute path
+    // is accepted, and the peer's bearer token is the only credential sent.
+    // Pooled routes carry their own origins and tokens and are checked below.
+    if (!pooled_compute) {
+      ParsedUrl parsed;
+      if (!parse_url(request.url, &parsed) ||
+          (parsed.scheme != "http" && parsed.scheme != "https") ||
+          parsed.host.empty() ||
+          parsed.path != "/api/compute/v1/chat/completions") {
+        log_("peer compute endpoint rejected: expected /api/compute/v1");
+        return Json();
+      }
+      if (compute_token_.empty()) {
+        log_("peer compute is active but the peer token is missing");
+        return Json();
+      }
+      request.headers.emplace_back("Authorization", "Bearer " + compute_token_);
     }
-    if (compute_token_.empty()) {
-      log_("peer compute is active but the peer token is missing");
-      return Json();
-    }
-    request.headers.emplace_back("Authorization", "Bearer " + compute_token_);
-    request.timeout_seconds = 300;
   } else if (config_.local_model) {
     std::string reason;
     if (!local_model_endpoint(request.url, &reason)) {
@@ -117,6 +151,8 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
     }
     request.resolved_ip = endpoint.resolved_ip;
   }
+  request.timeout_seconds =
+      effective_request_timeout_seconds(config_.request_timeout_seconds, 0);
   request.max_body_bytes = budget_.buffered_response_bytes;
 
   request.headers.emplace_back("Content-Type", "application/json");
@@ -146,7 +182,64 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
     };
   }
 
-  HttpResponse response = http_(request);
+  HttpResponse response;
+  if (pooled_compute) {
+    bool delivered = false;
+    for (std::size_t index = 0; index < compute_routes_.size(); ++index) {
+      const ComputeRoute& route = compute_routes_[index];
+      std::string origin = route.origin;
+      while (!origin.empty() && origin.back() == '/') origin.pop_back();
+      HttpRequest attempt = request;
+      attempt.url = origin + "/api/compute/v1/chat/completions";
+      ParsedUrl parsed;
+      if (!parse_url(attempt.url, &parsed) ||
+          (parsed.scheme != "http" && parsed.scheme != "https") ||
+          parsed.host.empty() ||
+          parsed.path != "/api/compute/v1/chat/completions") {
+        log_("peer compute route " + route.peer +
+             " rejected: expected /api/compute/v1");
+        continue;
+      }
+      if (route.token.empty()) {
+        log_("peer compute route " + route.peer + " has no token");
+        continue;
+      }
+      attempt.headers.emplace_back("Authorization", "Bearer " + route.token);
+      if (!route.model.empty()) {
+        Json routed = body;
+        routed["model"] = route.model;
+        attempt.body = routed.dump();
+      }
+      response = http_(attempt);
+      if (response.cancelled || cancelled()) {
+        log_("model request cancelled");
+        return Json();
+      }
+      if (response.error.empty() && response.status >= 200 &&
+          response.status < 300) {
+        delivered = true;
+        break;
+      }
+      if (!response.error.empty()) {
+        log_("peer compute route " + route.peer + " failed: " +
+             response.error);
+      } else {
+        log_("peer compute route " + route.peer + " returned HTTP " +
+             std::to_string(response.status) + ": " +
+             clip(response.body, 300));
+      }
+      response = HttpResponse{};
+      if (index + 1 < compute_routes_.size()) {
+        log_("peer compute: trying next route");
+      }
+    }
+    if (!delivered) {
+      log_("all peer compute routes failed");
+      return Json();
+    }
+  } else {
+    response = http_(request);
+  }
   if (response.cancelled || cancelled()) {
     log_("model request cancelled");
     return Json();
@@ -237,7 +330,7 @@ Json Agent::completion(const Json& messages, AgentRunStats* stats,
   apply_usage(parsed["usage"]);
   // A provider ignored stream=true and returned a normal completion. Emit its
   // final text once so the browser still receives the answer.
-  if (streaming && message["content"].is_string()) {
+  if (wants_stream && message["content"].is_string()) {
     const std::string text = message["content"].as_string();
     if (!text.empty()) options->on_stream(secrets_.redact(text));
   }
@@ -332,6 +425,13 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
     log_("turn cancelled before the model request");
     return false;
   }
+
+  // What a tool returns becomes prompt material. A model with a larger window
+  // takes more of it; the measured budget is only the floor when the model
+  // publishes no window.
+  const std::size_t tool_output_limit = effective_tool_output_chars(
+      budget_.tool_output_bytes, config_.context_window,
+      config_.max_output_tokens);
 
   for (int step = 0; step < options.max_steps; ++step) {
     if (stats != nullptr) {
@@ -462,7 +562,7 @@ bool Agent::run_messages(Json* messages, const AgentOptions& options,
       Json tool_message = Json::object();
       tool_message["role"] = "tool";
       tool_message["tool_call_id"] = calls[i]["id"].as_string();
-      tool_message["content"] = clip(results[i], budget_.tool_output_bytes);
+      tool_message["content"] = clip(results[i], tool_output_limit);
       messages->push_back(tool_message);
     }
     if (cancelled_this_turn || cancel_requested()) {
@@ -524,7 +624,9 @@ std::string Agent::summarize(const std::string& transcript) {
   messages.push_back(system);
   Json user = Json::object();
   user["role"] = "user";
-  user["content"] = clip(transcript, 180000);
+  // The caller already bounds the transcript to its model-derived context
+  // budget; a second fixed clip here would drop content the model can take.
+  user["content"] = transcript;
   messages.push_back(user);
   const Json reply = completion(messages, nullptr, false);
   if (!reply.is_object()) {

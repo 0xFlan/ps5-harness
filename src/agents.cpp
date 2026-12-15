@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ps5h/json.h"
+#include "ps5h/model_limits.h"
 #include "ps5h/paths.h"
 
 namespace ps5h {
@@ -259,8 +260,8 @@ AgentProfileLoad load_agent_profile(const std::string& directory,
 
   if (root_json.contains("max_tokens")) {
     int value = 0;
-    if (!integral_number(root_json["max_tokens"], 0, 32768, &value,
-                         "max_tokens", &result.error)) {
+    if (!integral_number(root_json["max_tokens"], 0, kProtocolMaxOutputTokens,
+                         &value, "max_tokens", &result.error)) {
       return result;
     }
     profile.max_tokens = value;
@@ -269,7 +270,8 @@ AgentProfileLoad load_agent_profile(const std::string& directory,
 
   if (root_json.contains("max_steps")) {
     int value = 0;
-    if (!integral_number(root_json["max_steps"], 1, 64, &value, "max_steps",
+    if (!integral_number(root_json["max_steps"], 1, kProtocolMaxSteps, &value,
+                         "max_steps",
                          &result.error)) {
       return result;
     }

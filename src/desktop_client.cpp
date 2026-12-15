@@ -258,7 +258,22 @@ bool DesktopClient::launch(const std::vector<std::string>& extra_args,
     if (error != nullptr) *error = launch_error_;
     return false;
   }
+  // Tie the backend lifetime to this process. If the window or a test
+  // process crashes or is killed, Windows closes the job handle and takes
+  // the backend (and any shell children it started) down with it.
+  HANDLE job = CreateJobObjectA(nullptr, nullptr);
+  if (job != nullptr) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                                 &limits, sizeof limits) ||
+        !AssignProcessToJobObject(job, process.hProcess)) {
+      CloseHandle(job);
+      job = nullptr;
+    }
+  }
   process_ = process.hProcess;
+  job_ = job;
   CloseHandle(process.hThread);
   pid_ = static_cast<long long>(process.dwProcessId);
 #else
@@ -300,7 +315,7 @@ bool DesktopClient::launch(const std::vector<std::string>& extra_args,
 
 bool DesktopClient::wait_until_healthy(std::string* error) {
   const std::string base = base_url();
-  for (int attempt = 0; attempt < 150; ++attempt) {
+  for (int attempt = 0; attempt < 300; ++attempt) {
     if (!process_alive(pid_)) {
       if (error != nullptr) *error = "backend exited before it became ready";
       return false;
@@ -334,7 +349,7 @@ bool DesktopClient::wait_until_healthy(std::string* error) {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
-  if (error != nullptr) *error = "backend did not answer /api/health in 15 seconds";
+  if (error != nullptr)     *error = "backend did not answer /api/health in 30 seconds";
   return false;
 }
 
@@ -411,8 +426,28 @@ Json DesktopClient::open_session(const std::string& id, std::string* error) {
   return post("/api/sessions/open", desktop_open_session_body(id), error, 60);
 }
 Json DesktopClient::peers(std::string* error) { return get("/api/peers", error); }
+Json DesktopClient::ask_peer(const std::string& peer, const std::string& task,
+                             std::string* error, int timeout_seconds) {
+  if (timeout_seconds <= 0) timeout_seconds = 120;
+  Json body = Json::object();
+  body["peer"] = peer;
+  body["task"] = task;
+  body["timeout_seconds"] = timeout_seconds;
+  Json reply = post("/api/peers/ask", body, error, timeout_seconds + 15);
+  if (error != nullptr && error->empty() && reply.is_object() &&
+      !reply["ok"].as_bool(false)) {
+    *error = reply["error"].as_string("peer ask failed");
+  }
+  return reply;
+}
 Json DesktopClient::compute(std::string* error) { return get("/api/compute", error); }
 Json DesktopClient::model(std::string* error) { return get("/api/model", error); }
+Json DesktopClient::apply_model(const Json& fields, std::string* error) {
+  return post("/api/model", fields, error, 30);
+}
+Json DesktopClient::apply_access(const Json& fields, std::string* error) {
+  return post("/api/access", fields, error, 20);
+}
 
 Json DesktopClient::reset(std::string* error) {
   return post("/api/reset", Json::object(), error);
@@ -575,6 +610,10 @@ void DesktopClient::terminate() {
     TerminateProcess(handle, 0);
     CloseHandle(handle);
     process_ = nullptr;
+  }
+  if (job_ != nullptr) {
+    CloseHandle(static_cast<HANDLE>(job_));
+    job_ = nullptr;
   }
 #else
   const pid_t child = static_cast<pid_t>(pid_);

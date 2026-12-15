@@ -95,8 +95,10 @@ void test_invalid_missions() {
   ]})");
   assert(!too_many_steps.ok);
 
+  // Above the wire ceiling is refused by name; a value past the old 64 tool-call
+  // clamp is accepted below.
   MissionLoad bad_budget = load_text(R"({
-    "steps": [{"id": "b", "profile": "x", "task": "x", "max_steps": 65}]
+    "steps": [{"id": "b", "profile": "x", "task": "x", "max_steps": 1000001}]
   })");
   assert(!bad_budget.ok);
   assert(bad_budget.error.find("max_steps") != std::string::npos);
@@ -128,12 +130,12 @@ void test_non_finite_budgets() {
   assert(!lane_huge.ok);
 
   MissionLoad boundary = parse_mission_text(R"({
-    "steps": [{"profile": "x", "task": "y", "max_steps": 64,
-               "max_tokens": 32768}]
+    "steps": [{"profile": "x", "task": "y", "max_steps": 512,
+               "max_tokens": 131072}]
   })");
   assert(boundary.ok);
-  assert(boundary.mission.steps[0].max_steps == 64);
-  assert(boundary.mission.steps[0].max_tokens == 32768);
+  assert(boundary.mission.steps[0].max_steps == 512);
+  assert(boundary.mission.steps[0].max_tokens == 131072);
 }
 
 }  // namespace

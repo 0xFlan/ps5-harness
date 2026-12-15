@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ps5h/json.h"
+#include "ps5h/model_limits.h"
 #include "ps5h/paths.h"
 #include "ps5h/resume.h"
 #include "ps5h/session.h"
@@ -318,10 +319,10 @@ Json AcpServer::prompt(const Json& params) {
     return error;
   }
   const std::string text = text_from_prompt(params["prompt"]);
-  if (text.empty() || text.size() > 32768) {
+  if (text.empty() || text.size() > kProtocolContextChars) {
     Json error = Json::object();
     error["code"] = -32602;
-    error["message"] = "prompt must contain 1..32768 bytes of text";
+    error["message"] = "prompt must contain at least 1 byte of text";
     return error;
   }
   {

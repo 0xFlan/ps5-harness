@@ -1,5 +1,7 @@
 #include "ps5h/federation.h"
 
+#include "ps5h/model_limits.h"
+
 #if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -29,8 +31,11 @@ namespace ps5h {
 namespace {
 
 constexpr int kProbeTimeoutSeconds = 4;
+// A 20+ node LAN must stay light on a console. Probe a few links at a time
+// instead of creating one thread per link; the link cap still bounds the work.
+constexpr std::size_t kProbeWorkers = 8;
 constexpr int kDefaultTurnTimeoutSeconds = 120;
-constexpr int kMaxTurnTimeoutSeconds = 600;
+constexpr int kMaxTurnTimeoutSeconds = kProtocolRequestTimeoutSeconds;
 
 long long now_seconds() {
   return static_cast<long long>(std::time(nullptr));
@@ -277,6 +282,34 @@ PeerMesh::Answer PeerMesh::probe(const PeerLink& link) const {
   return answer;
 }
 
+std::vector<PeerCompute> PeerMesh::compute_candidates(LogFn log) {
+  refresh(log);
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::vector<PeerCompute> ready;
+  std::vector<PeerCompute> busy;
+  for (const PeerLink& link : links_) {
+    const PeerStatus* found = nullptr;
+    for (const auto& item : status_) {
+      if (item.first == link.name) {
+        found = &item.second;
+        break;
+      }
+    }
+    if (found == nullptr || !found->reachable || !found->compute) continue;
+    PeerCompute candidate;
+    candidate.link = link;
+    candidate.model = found->compute_model;
+    candidate.busy = found->busy;
+    if (candidate.busy) {
+      busy.push_back(std::move(candidate));
+    } else {
+      ready.push_back(std::move(candidate));
+    }
+  }
+  ready.insert(ready.end(), busy.begin(), busy.end());
+  return ready;
+}
+
 Json PeerMesh::node_info(const std::string& name, std::string* error) {
   const PeerLink target = link(name);
   if (target.name.empty()) {
@@ -413,15 +446,24 @@ Json PeerMesh::peers_json() const {
 
 void PeerMesh::refresh(LogFn log) {
   const std::vector<PeerLink> current = links();
+  if (current.empty()) return;
+  const std::size_t worker_count =
+      std::min<std::size_t>(current.size(), kProbeWorkers);
+  std::atomic<std::size_t> next{0};
   std::vector<std::thread> workers;
-  workers.reserve(current.size());
-  for (const PeerLink& link : current) {
-    workers.emplace_back([this, link, log]() {
-      const Answer answer = probe(link);
-      store_status(link.name, answer.status);
-      if (!answer.status.reachable && log) {
-        log("peer " + link.name + " (" + link.origin + "): " +
-            answer.status.error);
+  workers.reserve(worker_count);
+  for (std::size_t slot = 0; slot < worker_count; ++slot) {
+    workers.emplace_back([this, &current, &next, log]() {
+      while (true) {
+        const std::size_t index = next.fetch_add(1);
+        if (index >= current.size()) return;
+        const PeerLink& link = current[index];
+        const Answer answer = probe(link);
+        store_status(link.name, answer.status);
+        if (!answer.status.reachable && log) {
+          log("peer " + link.name + " (" + link.origin + "): " +
+              answer.status.error);
+        }
       }
     });
   }

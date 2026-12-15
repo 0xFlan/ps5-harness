@@ -60,7 +60,15 @@ curl_slist* apply_common(CURL* curl, const HttpRequest& request, curl_slist* hea
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
   curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, request.timeout_seconds > 0 ? request.timeout_seconds : 60L);
+  if (request.timeout_seconds > 0) {
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT,
+                     static_cast<long>(request.timeout_seconds));
+  } else {
+    // No fixed total: a reasoning model may work for many minutes. Abort only
+    // a stalled transfer (no bytes for ten minutes) so a dead socket ends.
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 600L);
+  }
 #if defined(PS5H_PS5_TARGET)
   // No signals in a native title, the console's certificate list, and the
   // console's own non-blocking socket option (curl's fcntl does not set it).

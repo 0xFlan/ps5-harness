@@ -13,9 +13,18 @@
   "skills_dir": "/data/homebrew/skills",
   "max_steps": 32,
   "delegation_max_depth": 2,
-  "allowed_roots": ["/data/homebrew"],
-  "read_roots": ["/data/homebrew"],
-  "secret_env": ["PS5H_API_KEY"],
+  "node_name": "ps5",
+  "peer_turns": true,
+  "peers": [],
+  "allowed_roots": [
+    "/data/homebrew"
+  ],
+  "read_roots": [
+    "/data/homebrew"
+  ],
+  "secret_env": [
+    "PS5H_API_KEY"
+  ],
   "url_policy": {
     "https_only": true,
     "allowed_hosts": []

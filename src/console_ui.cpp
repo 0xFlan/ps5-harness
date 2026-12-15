@@ -274,6 +274,8 @@ std::vector<ConsoleElement> ConsoleUi::layout(const ConsoleScreen& view,
     add("model:key-file", "field", "Key file on console", state.key_file);
     add("model:temperature", "field", "Temperature", state.temperature);
     add("model:max_tokens", "field", "Max tokens", state.max_tokens);
+    add("model:reasoning", "button", "Reasoning effort",
+        state.reasoning.empty() ? "provider default" : state.reasoning);
     add("model:apply", "button", "Apply to next turn",
         view.model + " @ " + view.provider);
   } else {
@@ -307,6 +309,7 @@ Json ConsoleUi::state() const {
   fields["key_file"] = st_.key_file;
   fields["temperature"] = st_.temperature;
   fields["max_tokens"] = st_.max_tokens;
+  fields["reasoning"] = st_.reasoning;
   fields["local"] = st_.local_model;
   out["fields"] = fields;
   Json buttons = Json::array();
@@ -646,6 +649,16 @@ Json ConsoleUi::activate_locked(const std::string& id, const Json& payload) {
                                  : "remote provider selected";
     return ok_state(st_.status);
   }
+  if (id == "model:reasoning") {
+    if (st_.reasoning.empty()) st_.reasoning = "low";
+    else if (st_.reasoning == "low") st_.reasoning = "medium";
+    else if (st_.reasoning == "medium") st_.reasoning = "high";
+    else st_.reasoning.clear();
+    st_.status = "reasoning effort " +
+                 (st_.reasoning.empty() ? std::string("provider default")
+                                        : st_.reasoning);
+    return ok_state(st_.status);
+  }
   if (id == "model:apply") {
     if (st_.model_id.empty()) {
       return failure("model:id is empty; focus it with screen_focus and fill it "
@@ -663,6 +676,7 @@ Json ConsoleUi::activate_locked(const std::string& id, const Json& payload) {
     value["model"] = st_.model_id;
     value["temperature"] = temperature;
     value["max_tokens"] = static_cast<long long>(max_tokens);
+    value["reasoning_effort"] = st_.reasoning;
     value["local"] = st_.local_model;
     if (!st_.base_url.empty()) value["base_url"] = st_.base_url;
     if (!st_.key_env.empty()) value["api_key_env"] = st_.key_env;

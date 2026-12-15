@@ -13,13 +13,13 @@ Target: Hermes Agent v1.0.2.
 
 | Area | Hermes Agent v1.0.2 | PS5 Harness | State |
 |---|---|---|---|
-| Models | Any provider, routing, fallback and credential pools | OpenAI-compatible presets, local GGUF and one peer compute fallback | Different: one active provider plus peer compute; no credential pool |
-| Tools | Web search, terminal, files, memory, delegation, browser and image generation | `fs_*`, `shell`, `http_get`, `download`, recon, screen, peers, `delegate`, `swarm`, `skill`, `memory`, endpoint and plugin tools, plus `web_search`, `browser_open`, `browser_find`, `browser_links`, `media_transcribe`, `media_vision`, `image_generate` and `speech_generate` | Covered; `media_tools_test` exercises the images and speech endpoints and write-root refusal |
+| Models | Any provider, routing, fallback and credential pools | OpenAI-compatible presets, local GGUF, peer compute with a single-route or automatic LAN pool failover, and runtime model, reply-budget and reasoning-effort changes from the PS5 page and the macOS, Windows and Linux windows | Different: one active cloud provider plus a LAN peer compute pool; no cloud credential pool or cloud fallback chain |
+| Tools | Web search, terminal, files, memory, delegation, browser and image generation | `fs_*`, `shell`, `http_get`, `download`, recon, screen, peers, `delegate`, `swarm`, `skill`, `skill_save`, `memory`, endpoint and plugin tools, plus `web_search`, `browser_open`, `browser_find`, `browser_links`, `media_transcribe`, `media_vision`, `image_generate` and `speech_generate` | Covered; `media_tools_test` exercises the images and speech endpoints and write-root refusal |
 | Shell access | Sandboxed terminal | Seatbelt on macOS, bubblewrap on Linux, permissions-only fallback on PS5 and Windows when explicitly enabled | Covered with fallback |
 | Approvals | Approval policies and prompts | Manual, smart and never policies. Browser, native and terminal prompts. Timeout denies. | Covered on host |
-| Sandbox modes | Read-only, workspace and full access | Read-only, workspace-write and full-access with OS enforcement where present; permissions-only fallback is labelled `unsandboxed` | Covered on host |
+| Sandbox modes | Read-only, workspace and full access | Read-only, workspace-write and full-access with OS enforcement where present; the macOS Access sheet, Windows Access window and PS5 access pill change the live mode through `/api/access`; permissions-only fallback is labelled `unsandboxed` | Covered on host |
 | Network control | Policy and allow lists | Off by default outside full access. Domain allow and deny lists for shell, web, media and MCP HTTP. | Covered on host |
-| Skills | `agentskills.io` format, self-created and self-improved | Local `SKILL.md` packs and six built-in packs | Different: packs are loaded from disk; the agent cannot create or improve one |
+| Skills | `agentskills.io` format, self-created and self-improved | Local `SKILL.md` packs and six built-in packs; the gated `skill_save` tool creates a local skill or updates its instructions, keeps the old description when omitted, writes only `<skills_dir>/<name>/SKILL.md` with a size cap, refuses built-in names and symlink escapes, and is denied in read-only mode and removed in plan mode. Desktop stores skills under `~/.ps5h/skills` unless configured. | Covered; `skills_test`, `permissions_test`, `e2e_agent_test` and the Windows Wine suite cover create, update, immutability, containment, read-only denial and plan-mode removal |
 | Persistent memory | `MEMORY.md`, `USER.md`, cross-session recall and providers | Bounded `MEMORY.md` and `USER.md`, read, search, append and replace, prompt injection, a bounded session archive and the read-only `memory_recall` tool | Covered; `memory_test` and `recall_test` cover writes, search, read-only denial, record replacement and pruning |
 | Context files | `AGENTS.md`, `CLAUDE.md`, `.hermes.md`, `SOUL.md` | Root-to-cwd `.hermes.md`, `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, `SOUL.md` and `.cursorrules`, plus bounded cycle-safe `@imports`; 16 KiB per file and 32 KiB total | Covered; `context_test` covers nested files, imports, cycles and symlink escape |
 | Checkpoints | Snapshot and rollback | `checkpoint_create`, `checkpoint_list`, `checkpoint_diff`, `checkpoint_rewind`; bounded snapshots under `.ps5h/checkpoints`; server create/list/diff/rewind endpoints | Covered |
@@ -30,7 +30,7 @@ Target: Hermes Agent v1.0.2.
 | Messaging | Telegram, Discord, Slack, WhatsApp, Signal and email; [Claude Code channels](https://code.claude.com/docs/en/channels) | Native desktop, console UI, token HTTP API and LAN peer turns; no chat-network bridge | Different: a chat bridge would add an always-on inbound listener, which this mission excludes |
 | Web and browser | Search and browser automation | `web_search`, `browser_open`, `browser_find`, `browser_links` with URL policy, read guard and size caps | Covered |
 | Voice, vision and media | Voice, image input, image generation, TTS | Browser dictation; `media_transcribe`, `media_vision`, `image_generate` and `speech_generate` with path guard, size caps and network gate | Covered. Codex documents [image generation](https://developers.openai.com/codex/cli/features) and [voice](https://learn.chatgpt.com/docs/features/voice); Claude Code documents [voice dictation](https://code.claude.com/docs/en/voice-dictation). Both output paths are local tools here |
-| Provider routing | Sorting, allow and deny lists, fallback | One active provider, plus peer compute | Different: peer compute is the fallback path |
+| Provider routing | Sorting, allow and deny lists, fallback | One active cloud provider, plus peer compute (single peer or automatic LAN pool with failover) | Different: peer compute is the on-LAN fallback path |
 | API and editor integration | OpenAI-compatible server and ACP | Token JSON API, OpenAI-compatible compute route, SSE chat stream and ACP v1 over stdio (`--acp`). New ACP sessions load the root-to-cwd project instructions; `session/load` reloads a saved session from the bounded archive, and `loadSession` is advertised only when that archive is available | Covered; `acp_test` covers initialize with and without an archive, `session/new` with an `AGENTS.md`, a reloaded turn with its saved history, streamed updates, read-only tool denial and the permission allow round trip |
 | Plugins | Tools, hooks, providers, context engines and a catalog | C ABI tools from one directory; lifecycle hooks are config-level | Different: tools only for the plugin ABI |
 | Desktop | Desktop app and web app | Native AppKit, Win32 and GTK3 apps; browser workspace | Covered |
@@ -52,8 +52,8 @@ Target: Hermes Agent v1.0.2.
 | Sessions | Continue, resume by id, list, fork and search | CLI `--continue` reopens the newest archived session for the current directory and `--resume <id>` reopens one by id; both restore the saved turns and project instructions and write back to the same record. `--list-sessions` prints id, user turns, update time and directory newest first. The browser workspace and the AppKit and Win32 windows show the same rows in a left history column; clicking one reopens it with `/api/sessions/open`, the open row is highlighted, and the next turn is saved under that id. The server keeps a JSON session; `fork()` and `search()` exist | Covered; `e2e_agent_test` covers newest-for-cwd, multi-turn restore, resume-then-continue, listing order and fields, and unknown, deleted and corrupt ids; `server_test` covers `/api/sessions`, `/api/sessions/open` and a streamed turn after reopening; `desktop_sessions_test` covers the native list and reopen client path; `win32_history_test` covers the real Win32 listbox, selection, highlight and streamed write-back |
 | Memory | Cross-session recall and topic files | Bounded `MEMORY.md` and `USER.md`, session search, bounded archive and `memory_recall` | Covered; `recall_test` covers archive search and read-only refusal |
 | Hooks and automation | Lifecycle hooks, schedules and background jobs | Config-driven lifecycle hooks, one-shot missions and swarms; no scheduler daemon | Covered for hooks (`hooks_test`); schedules are Different by the no-always-on constraint |
-| Model controls | Aliases, reasoning effort and fallback chains | Runtime model switch, token and step budgets | Different: no alias table or fallback chain |
-| Read and write reach | Project root with shell reach | Workspace tools plus sandboxed shell, workspace-write and full-access | Covered on host |
+| Model controls | Aliases, reasoning effort and fallback chains | Runtime model switch, reply budget and `reasoning_effort` through `/api/model`; token and step budgets; the macOS and Windows pickers share one list and payload helper; the macOS Custom endpoint sheet and the PS5 Model panel send the same full provider form, and the PS5 composer menus use the quick form | Different: no alias table or automatic fallback chain |
+| Read and write reach | Project root with shell reach | Workspace tools plus sandboxed shell, workspace-write and full-access; the live Access switch changes the boundary without a restart | Covered on host |
 
 ## Permission layer
 
@@ -76,6 +76,7 @@ checkpoint and MCP paths use the same gate; they do not add a second policy.
 | Non-interactive run with approvals required denies | Agent gate test with `interactive=false`; handler count stays zero | Covered on host |
 | Smart policy classifies commands | `ls` is allowed; `rm -rf` requires an approval | Covered on host |
 | Approval state and resolution reach the UI | A live stub turn opened the browser modal for `fs_write`. Deny returned a tool error and left the file absent; approve wrote the file. `permissions_test` checks the pending `id`, `risky`, denial and timeout; `server_test` checks `/api/state.sandbox` and `/api/approval` | Covered on host |
+| The mode and policy change at runtime | `POST /api/access` changes the shared policy object; `server_test` switches to read-only/manual, checks `/api/state`, refuses full-access without `confirm=true`, then switches and restores; `permissions_test` checks that a live mode change blocks and allows `fs_write`; `ps5_controls_browser_test` and the macOS `--control-test` use the real UI controls, including the full-access Allow path, and check the new state before they restore workspace-write; the shared Windows Access window state machine is driven headlessly by `desktop_model_test` on macOS, and the Windows `--controls-test` covers the same path in CI | Covered on host |
 | Sandbox and policy are visible | `/api/state.sandbox`, native status line, console fields and browser status pill | Covered on host |
 | Web, browser and media tools follow network policy | `permissions_test` denies `web_search`, `browser_open`, `browser_find`, `browser_links`, `media_transcribe`, `media_vision` and `image_generate` when network is off; `media_tools_test` checks the image write root and base64 path | Covered on host |
 | Lifecycle hooks use the shell gate | `hooks_test` runs only when `authorize_tool("shell")` permits it; manual approvals without a prompt deny, network-off commands are refused and plan mode blocks every hook | Covered on host |
@@ -110,8 +111,25 @@ fallback. `acp_test` covers initialize with
 and without an archive, `session/new` loading an `AGENTS.md`, reloading a saved
 session with its history, streamed prompt updates, a tool call denied by
 read-only mode and the `session/request_permission` allow round trip.
-`e2e_agent_test` runs the built binary for `--continue`, `--resume` and
-`--list-sessions`: it checks newest-for-cwd selection, multi-turn history, the
+`stream_test` checks that a direct provider request carries
+`reasoning_effort` and the on-device model request does not. `server_test`
+rejects an unknown effort value and checks the saved provider state.
+`desktop_sessions_test` applies a model, reply budget and effort through
+`DesktopClient::apply_model`, the same call the macOS and Windows pickers use.
+`desktop_model_test` checks the shared picker rows and payloads against a
+fixture and against a live backend, including the same-endpoint and
+cross-endpoint forms and the workspace relaunch and rollback. `ps5h-desktop-test
+--control-test` starts a real backend and drives the macOS Model, Effort and
+Reasoning pickers and the Open folder button; it checks `/api/state` and
+`/api/sessions` after the model apply, the workspace restart, and a
+failed-folder rollback. On Windows, `ps5h-desktop-controls --controls-test`
+creates the real window and moves the real comboboxes and Open folder button
+through the same `WM_COMMAND` handlers, then checks `/api/state` and the
+session rows. `ps5_controls_browser_test` drives the real PS5 page with a
+simulated DualSense through the Model panel, the composer Reasoning menu and
+L1/R1 panel cycling, and checks the cloud request carries the chosen effort
+while the on-device request omits it. `e2e_agent_test` runs the built binary for `--continue`,
+`--resume` and `--list-sessions`: it checks newest-for-cwd selection, multi-turn history, the
 resume-then-continue union, listing order with the directory and turn count,
 and non-zero exits for unknown, deleted and corrupt ids. `server_test` lists a
 seeded record through `/api/sessions`, reopens it through `/api/sessions/open`,
@@ -134,9 +152,27 @@ macOS app window showed two seeded rows with their ids, turn counts, UTC times
 and directories, and `--open` restored one transcript and highlighted its row;
 a real `./build/harness --acp` initialize request returned the v1 capability
 object; `make desktop-bundle` and `PS5Harness --smoke` passed in
-workspace-write; the PS5 package build produced a 22,406,048-byte `eboot.bin`;
-and the changed sources and tests passed MinGW `-Werror -fsyntax-only` checks,
-including the Win32 window source.
+workspace-write; `ps5h-desktop-test --control-test` reported `macos controls:
+ok`; `ps5_controls_browser_test` reported `ps5 controls: ok cloud=high
+local=absent`; both ran inside `make -j4 test`; the PS5 package build produced
+a 22,413,248-byte `eboot.bin`; and the changed sources and tests passed macOS
+and MinGW `-Werror` checks, including the Win32 window source.
+`make win32-wine-test` cross-builds the Windows backend, production desktop
+app, desktop controls app, `harness_e2e`, `mcp_fixture` and every Windows test
+executable from the current tree in a fresh temporary directory with MinGW
+`-Werror`, then runs the full 36-check Wine suite. The checks cover the Windows
+`make test` executables, including the Windows-only `win32_history_test` and
+`e2e_agent_test`, plus `--controls-test`, `--text-roundtrip` and `--smoke`.
+The last run passed all 36 checks under Wine 11 and printed `win32 wine test:
+ok`: `win32 history: ok rows=2 opened=sess-win-newer turns=2 painted=1`,
+`windows controls: ok model=gpt-4o large=65536/1048576/xhigh
+small=1024/32768/low folder=ws2 rollback=1 access=full`, `windows text
+roundtrip: ok`, `desktop smoke: ok` and `e2e provider tests passed`, with the
+controls backend logging `access: sandbox=full-access approvals=manual` and
+then `sandbox=workspace-write approvals=never`. The target also honors
+`PS5H_WIN_CXX`, `PS5H_WIN_PREFIX`, `WINE` and `WINEPREFIX`, cleans up
+test-created Wine prefix temp state, and exits non-zero with the failing test
+name and output.
 
 The PS5 package build is:
 
@@ -160,6 +196,9 @@ These paths were not run in this work:
 - A physical controller or console microphone.
 - A person operating the Windows desktop window. CI builds the bundle and
   runs the staged smoke; the native window was not opened by a person.
+- The native macOS `NSOpenPanel` itself. The Open folder control, backend
+  restart and rollback are automated; the test supplies the folder path instead
+  of clicking the system panel.
 - A live macOS or Linux desktop approval dialog with a person at the keyboard.
 - A person clicking the browser approval buttons. The live modal and the
   approve/deny API path were tested.

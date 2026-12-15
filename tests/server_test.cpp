@@ -156,7 +156,8 @@ int wait_for_server(int port) {
 }
 
 int child_server(int port, int discovery_port, const std::string& token,
-                 const std::string& network_gate, bool native_desktop = false) {
+                 const std::string& network_gate, bool native_desktop = false,
+                 bool local_runtime = true) {
 #if defined(_WIN32)
   std::freopen("NUL", "w", stderr);
 #else
@@ -169,9 +170,13 @@ int child_server(int port, int discovery_port, const std::string& token,
   config.model = "stub";
   // Exercise the raw compute proxy against this stub without starting a real
   // llama.cpp server. The endpoint is loopback-only, exactly as production.
-  config.local_model = true;
-  config.local_model_path = "/tmp/compute-test.gguf";
-  config.local_model_port = 9;
+  // The remote-only fixture leaves local_model false, like a console that was
+  // started with an HTTPS endpoint and no local model.
+  if (local_runtime) {
+    config.local_model = true;
+    config.local_model_path = "/tmp/compute-test.gguf";
+    config.local_model_port = 9;
+  }
   UrlPolicy policy;
   policy.https_only = false;
   policy.deny_private_ranges = false;
@@ -183,6 +188,15 @@ int child_server(int port, int discovery_port, const std::string& token,
     } catch (...) {
     }
     HttpResponse response;
+    // The automatic compute pool starts with compute-a. It is busy here, so
+    // the agent must move on to compute-b without falling back to the provider.
+    if (request.url.find("/api/compute/v1/chat/completions") !=
+            std::string::npos &&
+        request.url.find("127.0.0.1:81") != std::string::npos) {
+      response.status = 409;
+      response.body = "{\"ok\":false,\"error\":\"compute is busy\"}";
+      return response;
+    }
     response.status = 200;
     response.body =
         "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
@@ -212,6 +226,9 @@ int child_server(int port, int discovery_port, const std::string& token,
   server.model = "stub";
   server.policy = policy;
   server.context_chars = 8000;
+  // This fixture pins the transcript budget, so a model change must not
+  // replace it. The model-driven path is covered by the desktop model test.
+  server.context_chars_fixed = true;
   PermissionSettings permission_settings;
   permission_settings.workspace = "/tmp";
   permission_settings.mode = SandboxMode::WorkspaceWrite;
@@ -262,13 +279,92 @@ int child_server(int port, int discovery_port, const std::string& token,
   server.native_desktop = native_desktop;
   server.http = http;
   server.share_compute = true;
+  server.local_runtime_ready = local_runtime;
   // One console surface, as the harness creates for --serve.
   server.ui = std::make_shared<ConsoleUi>();
   // One LAN session mesh. The peer transport fails immediately, so the probe
   // path is exercised without touching a real network; /api/peer/ask still runs
   // a full turn against the model stub above.
-  HttpFn peer_http = [](const HttpRequest&) -> HttpResponse {
+  HttpFn peer_http = [](const HttpRequest& request) -> HttpResponse {
     HttpResponse response;
+    const bool compute_a =
+        request.url.find("http://127.0.0.1:81/api/node") != std::string::npos;
+    const bool compute_b =
+        request.url.find("http://127.0.0.1:82/api/node") != std::string::npos;
+    if (compute_a || compute_b) {
+      const std::string name = compute_a ? "compute-a" : "compute-b";
+      const std::string model = compute_a ? "pool-a" : "pool-b";
+      response.status = 200;
+      response.body =
+          "{\"ok\":true,\"service\":\"ps5-harness\",\"protocol\":2,"
+          "\"node\":\"" + name +
+          "\",\"platform\":\"linux\",\"build\":\"test\","
+          "\"model\":\"remote\",\"busy\":false,\"compute\":true,"
+          "\"compute_model\":\"" + model + "\"}";
+      return response;
+    }
+    if (request.url.rfind("http://127.0.0.1:83/", 0) == 0) {
+      if (request.method == "GET" &&
+          request.url.find("http://127.0.0.1:83/api/node") != std::string::npos) {
+        response.status = 200;
+        response.body =
+            "{\"ok\":true,\"service\":\"ps5-harness\",\"protocol\":2,"
+            "\"node\":\"echo-peer\",\"platform\":\"linux\","
+            "\"build\":\"test\",\"model\":\"echo-model\","
+            "\"busy\":false,\"compute\":false,\"peer_turns\":true}";
+        return response;
+      }
+      if (request.url.find("http://127.0.0.1:83/api/peer/ask") !=
+          std::string::npos) {
+        if (request.method != "POST") {
+          response.status = 405;
+          response.body = "{\"ok\":false,\"error\":\"method not allowed\"}";
+          return response;
+        }
+        std::string authorization;
+        for (const auto& header : request.headers) {
+          if (header.first == "Authorization") authorization = header.second;
+        }
+        if (authorization != "Bearer echo-token-0123456789") {
+          response.status = 401;
+          response.body = "{\"ok\":false,\"error\":\"bad peer token\"}";
+          return response;
+        }
+        Json payload;
+        try {
+          payload = Json::parse(request.body);
+        } catch (...) {
+          response.status = 400;
+          response.body = "{\"ok\":false,\"error\":\"bad json\"}";
+          return response;
+        }
+        const std::string task = payload["task"].as_string();
+        if (task == "fail") {
+          response.status = 500;
+          response.body =
+              "{\"ok\":false,\"error\":\"simulated peer failure\"}";
+          return response;
+        }
+        const int timeout = static_cast<int>(
+            payload["timeout_seconds"].as_number(0));
+        Json reply = Json::object();
+        reply["ok"] = true;
+        reply["answer"] =
+            "echo:" + task + ":timeout=" + std::to_string(timeout);
+        reply["node"] = "echo-peer";
+        reply["steps"] = 1;
+        Json usage = Json::object();
+        usage["total_tokens"] = 7;
+        usage["steps"] = 1;
+        reply["usage"] = usage;
+        response.status = 200;
+        response.body = reply.dump();
+        return response;
+      }
+      response.status = 404;
+      response.body = "{\"ok\":false,\"error\":\"not found\"}";
+      return response;
+    }
     response.error = "connection refused";
     return response;
   };
@@ -374,10 +470,15 @@ int main() {
   assert(page_body.find("Peer sessions") != std::string::npos);
   assert(page_body.find("/api/peers/probe") != std::string::npos);
   assert(page_body.find("id=\"show-peers\"") != std::string::npos);
+  assert(page_body.find("Auto (LAN pool)") != std::string::npos);
+  assert(page_body.find("start the node with --local-model") != std::string::npos);
   assert(page_body.find("id=\"panel-home\"") != std::string::npos);
   assert(page_body.find("id=\"panel-model\"") != std::string::npos);
   assert(page_body.find("Model &amp; provider") != std::string::npos);
+  assert(page_body.find("id=\"model-reasoning\"") != std::string::npos);
   assert(page_body.find("/api/model") != std::string::npos);
+  assert(page_body.find("id=\"access\"") != std::string::npos);
+  assert(page_body.find("/api/access") != std::string::npos);
   assert(page_body.find("Home screen app") != std::string::npos);
   assert(page_body.find("/tile-icon.png") != std::string::npos);
   assert(page_body.find("id=\"reconnect\"") != std::string::npos);
@@ -476,6 +577,81 @@ int main() {
   assert(probe_json["peers"][0]["error"].as_string().find("connection refused") !=
          std::string::npos);
 
+  // POST /api/peers/ask validates input, keeps peer tokens private, relays a
+  // full turn to a named peer, clamps huge timeouts, and reports peer failure.
+  assert(request(port, "POST", "/api/peers/ask", "", "{}")
+             .find("401 Unauthorized") != std::string::npos);
+  assert(request(port, "GET", "/api/peers/ask", token)
+             .find("405 Method Not Allowed") != std::string::npos);
+  assert(request(port, "POST", "/api/peers/ask", token, "{")
+             .find("400 Bad Request") != std::string::npos);
+  for (const char* bad : {
+           "{}",
+           "{\"peer\":\"auto\",\"task\":\"hi\"}",
+           "{\"peer\":\"bad name\",\"task\":\"hi\"}",
+           "{\"peer\":\"echo-peer\",\"task\":\"\"}",
+       }) {
+    const std::string reply =
+        request(port, "POST", "/api/peers/ask", token, bad);
+    assert(reply.find("400 Bad Request") != std::string::npos);
+  }
+  const std::string oversized_task(16001, 'a');
+  assert(request(port, "POST", "/api/peers/ask", token,
+                 "{\"peer\":\"echo-peer\",\"task\":\"" + oversized_task +
+                     "\"}")
+             .find("400 Bad Request") != std::string::npos);
+  assert(request(port, "POST", "/api/peers/ask", token,
+                 "{\"peer\":\"ghost\",\"task\":\"hi\"}")
+             .find("404 Not Found") != std::string::npos);
+  const std::string add_echo =
+      request(port, "POST", "/api/peers", token,
+              "{\"name\":\"echo-peer\",\"url\":\"http://127.0.0.1:83\","
+              "\"token\":\"echo-token-0123456789\"}");
+  assert(add_echo.find("200 OK") != std::string::npos);
+  const std::string probe_echo =
+      request(port, "POST", "/api/peers/probe", token, "{}");
+  assert(probe_echo.find("200 OK") != std::string::npos);
+  const Json probe_echo_json = Json::parse(body_of(probe_echo));
+  bool echo_probed = false;
+  for (const Json& peer : probe_echo_json["peers"].items()) {
+    if (peer["name"].as_string() != "echo-peer") continue;
+    echo_probed = peer["reachable"].as_bool(false) &&
+                  !peer["compute"].as_bool(true);
+  }
+  assert(echo_probed);
+  const std::string ask_ok = request(
+      port, "POST", "/api/peers/ask", token,
+      "{\"peer\":\"echo-peer\",\"task\":\"peer round trip\","
+      "\"timeout_seconds\":30}");
+  assert(ask_ok.find("200 OK") != std::string::npos);
+  const std::string ask_ok_body = body_of(ask_ok);
+  assert(ask_ok_body.find("echo-token-0123456789") == std::string::npos);
+  const Json ask_ok_json = Json::parse(ask_ok_body);
+  assert(ask_ok_json["ok"].as_bool(false));
+  assert(ask_ok_json["peer"].as_string() == "echo-peer");
+  assert(ask_ok_json["answer"].as_string() ==
+         "echo:peer round trip:timeout=30");
+  assert(ask_ok_json["usage"]["total_tokens"].as_number() == 7);
+  assert(ask_ok_json["steps"].as_number() == 1);
+  assert(ask_ok_json["elapsed_ms"].is_number());
+  const std::string ask_clamped = request(
+      port, "POST", "/api/peers/ask", token,
+      "{\"peer\":\"echo-peer\",\"task\":\"clamp\","
+      "\"timeout_seconds\":1e300}");
+  assert(ask_clamped.find("200 OK") != std::string::npos);
+  assert(Json::parse(body_of(ask_clamped))["answer"].as_string() ==
+         "echo:clamp:timeout=2147483647");
+  const std::string ask_failed = request(
+      port, "POST", "/api/peers/ask", token,
+      "{\"peer\":\"echo-peer\",\"task\":\"fail\","
+      "\"timeout_seconds\":15}");
+  assert(ask_failed.find("502 Bad Gateway") != std::string::npos);
+  assert(body_of(ask_failed).find("echo-token-0123456789") ==
+         std::string::npos);
+  assert(Json::parse(body_of(ask_failed))["ok"].as_bool(true) == false);
+  assert(request(port, "DELETE", "/api/peers?name=echo-peer", token)
+             .find("200 OK") != std::string::npos);
+
   const std::string state = request(port, "GET", "/api/state", token);
   assert(state.find("200 OK") != std::string::npos);
   const Json state_json = Json::parse(body_of(state));
@@ -491,6 +667,48 @@ int main() {
       body_of(request(port, "GET", "/api/approval", token)));
   assert(approval_state["ok"].as_bool(false));
   assert(approval_state["pending"].is_null());
+
+  // Runtime access switch. The page and the native windows change this same
+  // policy, so a read-only choice takes effect on the next tool call.
+  const std::string access_get = request(port, "GET", "/api/access", token);
+  assert(access_get.find("200 OK") != std::string::npos);
+  const Json access_get_json = Json::parse(body_of(access_get));
+  assert(access_get_json["ok"].as_bool(false));
+  assert(access_get_json["modes"].size() == 3);
+  assert(access_get_json["approvals"].size() == 3);
+  assert(access_get_json["status"]["mode"].as_string() == "workspace-write");
+  const std::string access_no_confirm = request(
+      port, "POST", "/api/access", token, "{\"sandbox\":\"full-access\"}");
+  assert(access_no_confirm.find("400 Bad Request") != std::string::npos);
+  assert(body_of(access_no_confirm).find("confirm=true") != std::string::npos);
+  const std::string access_bad = request(
+      port, "POST", "/api/access", token, "{\"sandbox\":\"root\"}");
+  assert(access_bad.find("400 Bad Request") != std::string::npos);
+  assert(body_of(access_bad).find("read-only") != std::string::npos);
+  const std::string access_read_only = request(
+      port, "POST", "/api/access", token,
+      "{\"sandbox\":\"read-only\",\"approvals\":\"manual\"}");
+  assert(access_read_only.find("200 OK") != std::string::npos);
+  const Json access_read_only_json = Json::parse(body_of(access_read_only));
+  assert(access_read_only_json["status"]["mode"].as_string() == "read-only");
+  assert(access_read_only_json["status"]["approval_policy"].as_string() ==
+         "manual");
+  const Json state_access = Json::parse(
+      body_of(request(port, "GET", "/api/state", token)));
+  assert(state_access["sandbox"]["mode"].as_string() == "read-only");
+  assert(state_access["sandbox"]["approval_policy"].as_string() == "manual");
+  const std::string access_full = request(
+      port, "POST", "/api/access", token,
+      "{\"sandbox\":\"full-access\",\"confirm\":true}");
+  assert(access_full.find("200 OK") != std::string::npos);
+  assert(Json::parse(body_of(access_full))["status"]["mode"].as_string() ==
+         "full-access");
+  const std::string access_restore = request(
+      port, "POST", "/api/access", token,
+      "{\"sandbox\":\"workspace-write\",\"approvals\":\"never\"}");
+  assert(access_restore.find("200 OK") != std::string::npos);
+  assert(Json::parse(body_of(access_restore))["status"]["mode"].as_string() ==
+         "workspace-write");
   assert(state_json["home_tile"]["title_id"].as_string() == "HARN00001");
   assert(state_json["home_tile"]["state"].as_string() == "pending");
   assert(state_json["home_tile"]["deeplink"].as_string() ==
@@ -509,6 +727,7 @@ int main() {
   assert(model_get.find("200 OK") != std::string::npos);
   const Json model_get_json = Json::parse(body_of(model_get));
   assert(model_get_json["ok"].as_bool());
+  assert(model_get_json["local_runtime"].as_bool());
   assert(model_get_json["current"]["model"].as_string() == "stub");
   assert(model_get_json["presets"].is_array());
   assert(model_get_json["presets"].size() >= 5);
@@ -525,6 +744,7 @@ int main() {
   }
   assert(hermes_preset);
   assert(model_get_json["current"]["local"].as_bool(false));
+  assert(model_get_json["current"]["reasoning_effort"].as_string().empty());
   assert(model_get_json["current"].dump().find("\"api_key\":") ==
          std::string::npos);
 
@@ -537,18 +757,62 @@ int main() {
   const std::string model_set = request(
       port, "POST", "/api/model", token,
       "{\"base_url\":\"http://127.0.0.1:9/v1\",\"model\":\"switched\","
-      "\"temperature\":0.4,\"max_tokens\":64}");
+      "\"temperature\":0.4,\"max_tokens\":64,"
+      "\"reasoning_effort\":\"high\"}");
   assert(model_set.find("200 OK") != std::string::npos);
   const Json model_set_json = Json::parse(body_of(model_set));
   assert(model_set_json["ok"].as_bool());
   assert(model_set_json["current"]["model"].as_string() == "switched");
   assert(model_set_json["current"]["max_tokens"].as_number() == 64);
+  assert(model_set_json["current"]["reasoning_effort"].as_string() == "high");
+
+  const std::string model_reasoning_bad = request(
+      port, "POST", "/api/model", token,
+      "{\"reasoning_effort\":\"maximum\"}");
+  assert(model_reasoning_bad.find("400 Bad Request") != std::string::npos);
+  assert(body_of(model_reasoning_bad).find("none, minimal, low") !=
+         std::string::npos);
 
   const std::string state_after_model = request(port, "GET", "/api/state", token);
   const Json state_after_model_json = Json::parse(body_of(state_after_model));
   assert(state_after_model_json["model"].as_string() == "switched");
   assert(state_after_model_json["provider"]["base_url"].as_string() ==
          "http://127.0.0.1:9/v1");
+  assert(state_after_model_json["provider"]["reasoning_effort"].as_string() ==
+         "high");
+
+  // A model that publishes a large context, a large reply ceiling, a long
+  // request timeout and the highest reasoning effort keeps every value. A
+  // fixed clamp would cut one of them and this would fail by name.
+  const std::string model_large = request(
+      port, "POST", "/api/model", token,
+      "{\"max_tokens\":131072,\"max_output_tokens\":131072,"
+      "\"context_window\":1048576,\"request_timeout_seconds\":7200,"
+      "\"reasoning_effort\":\"xhigh\"}");
+  assert(model_large.find("200 OK") != std::string::npos);
+  const Json model_large_json = Json::parse(body_of(model_large));
+  assert(model_large_json["ok"].as_bool(false));
+  assert(model_large_json["current"]["max_tokens"].as_number() == 131072);
+  assert(model_large_json["current"]["max_output_tokens"].as_number() ==
+         131072);
+  assert(model_large_json["current"]["context_window"].as_number() ==
+         1048576);
+  assert(model_large_json["current"]["request_timeout_seconds"].as_number() ==
+         7200);
+  assert(model_large_json["current"]["reasoning_effort"].as_string() ==
+         "xhigh");
+
+  // Above the wire ceiling is refused with the field name, never reduced.
+  const std::string model_too_large = request(
+      port, "POST", "/api/model", token, "{\"max_tokens\":2147483648}");
+  assert(model_too_large.find("400 Bad Request") != std::string::npos);
+  assert(body_of(model_too_large).find("max_tokens") != std::string::npos);
+
+  const std::string model_restore = request(
+      port, "POST", "/api/model", token,
+      "{\"max_tokens\":64,\"max_output_tokens\":0,\"context_window\":0,"
+      "\"request_timeout_seconds\":0,\"reasoning_effort\":\"high\"}");
+  assert(model_restore.find("200 OK") != std::string::npos);
 
   const std::string local_bad = request(
       port, "POST", "/api/model", token,
@@ -728,6 +992,80 @@ int main() {
   assert(peer_turn_json["node"].as_string() == "test-node");
   assert(peer_turn_json["usage"]["total_tokens"].as_number() == 5);
 
+  // Automatic LAN compute pool. Two reachable peers advertise shared compute;
+  // the agent tries compute-a first, gets 409 because it is busy, and completes
+  // on compute-b with compute-b's model. The route and stream endpoints both
+  // work because a compute turn does not ask the proxy for SSE.
+  const std::string add_a = request(
+      port, "POST", "/api/peers", token,
+      "{\"name\":\"compute-a\",\"url\":\"http://127.0.0.1:81\","
+      "\"token\":\"compute-token-aaaaaaaa\"}");
+  assert(add_a.find("200 OK") != std::string::npos);
+  const std::string add_b = request(
+      port, "POST", "/api/peers", token,
+      "{\"name\":\"compute-b\",\"url\":\"http://127.0.0.1:82\","
+      "\"token\":\"compute-token-bbbbbbbb\"}");
+  assert(add_b.find("200 OK") != std::string::npos);
+  const std::string auto_use =
+      request(port, "POST", "/api/compute/use", token, "{\"peer\":\"auto\"}");
+  assert(auto_use.find("200 OK") != std::string::npos);
+  assert(auto_use.find("compute-token-") == std::string::npos);
+  const Json auto_use_json = Json::parse(body_of(auto_use));
+  assert(auto_use_json["ok"].as_bool(false));
+  assert(auto_use_json["current"]["compute_peer"].as_string() == "auto");
+  assert(auto_use_json["current"]["model"].as_string() == "pool-a");
+  assert(auto_use_json["peers"].is_array());
+  assert(auto_use_json["peers"].size() == 2);
+  assert(auto_use_json["peers"].items()[0].as_string() == "compute-a");
+  assert(auto_use_json["peers"].items()[1].as_string() == "compute-b");
+  const Json auto_state = Json::parse(
+      body_of(request(port, "GET", "/api/state", token)));
+  assert(auto_state["provider"]["compute_peer"].as_string() == "auto");
+  assert(auto_state["compute"]["route"].as_string() == "auto");
+
+  const std::string auto_chat = request(
+      port, "POST", "/api/chat", token, "{\"message\":\"pool fallback\"}");
+  assert(auto_chat.find("200 OK") != std::string::npos);
+  const Json auto_chat_json = Json::parse(body_of(auto_chat));
+  assert(auto_chat_json["ok"].as_bool(false));
+  assert(auto_chat_json["answer"].as_string() == "hello from pool-b");
+  assert(auto_chat_json["usage"]["total_tokens"].as_number() == 5);
+
+  const std::string auto_stream = request(
+      port, "POST", "/api/chat/stream", token, "{\"message\":\"pool stream\"}");
+  assert(auto_stream.find("200 OK") != std::string::npos);
+  assert(auto_stream.find("event: delta") != std::string::npos);
+  assert(auto_stream.find("event: done") != std::string::npos);
+  assert(auto_stream.find("hello from pool-b") != std::string::npos);
+
+  const std::string auto_off =
+      request(port, "POST", "/api/compute/off", token, "{}");
+  assert(auto_off.find("200 OK") != std::string::npos);
+  const Json auto_off_json = Json::parse(body_of(auto_off));
+  assert(auto_off_json["ok"].as_bool(false));
+  assert(auto_off_json["current"]["compute_peer"].as_string().empty());
+  assert(auto_off_json["current"]["model"].as_string() == "switched");
+
+  // A single named peer route still uses that peer's token and model.
+  const std::string single_use = request(
+      port, "POST", "/api/compute/use", token, "{\"peer\":\"compute-b\"}");
+  assert(single_use.find("200 OK") != std::string::npos);
+  const Json single_use_json = Json::parse(body_of(single_use));
+  assert(single_use_json["current"]["compute_peer"].as_string() == "compute-b");
+  assert(single_use_json["current"]["model"].as_string() == "pool-b");
+  const std::string single_chat = request(
+      port, "POST", "/api/chat", token, "{\"message\":\"single peer\"}");
+  assert(single_chat.find("200 OK") != std::string::npos);
+  assert(Json::parse(body_of(single_chat))["answer"].as_string() ==
+         "hello from pool-b");
+  const std::string single_off =
+      request(port, "POST", "/api/compute/off", token, "{}");
+  assert(single_off.find("200 OK") != std::string::npos);
+  assert(request(port, "DELETE", "/api/peers?name=compute-a", token)
+             .find("200 OK") != std::string::npos);
+  assert(request(port, "DELETE", "/api/peers?name=compute-b", token)
+             .find("200 OK") != std::string::npos);
+
   const std::string unauth_shutdown =
       request(port, "POST", "/api/shutdown", "");
   assert(unauth_shutdown.find("401 Unauthorized") != std::string::npos);
@@ -846,6 +1184,70 @@ int main() {
   }
   assert(native_exited);
 #endif
-  std::printf("server_test: ok (port %d, native=%d)\n", port, native_port);
+
+  // A remote-only node has no local model runtime. It can still select any
+  // approved remote endpoint and run a turn there. A runtime switch to the
+  // on-console model is refused with a clear instruction instead of accepting
+  // a loopback URL that nothing serves.
+  const int remote_port = free_port();
+  const int remote_discovery_port = free_udp_port();
+  const std::string remote_token = "remote-only-token-0123456789";
+#if defined(_WIN32)
+  std::thread remote_thread([&]() {
+    child_server(remote_port, remote_discovery_port, remote_token, network_gate,
+                 false, false);
+  });
+#else
+  const pid_t remote_child = ::fork();
+  assert(remote_child >= 0);
+  if (remote_child == 0) {
+    _exit(child_server(remote_port, remote_discovery_port, remote_token,
+                       network_gate, false, false));
+  }
+#endif
+  assert(wait_for_server(remote_port) == 0);
+  const Json remote_model = Json::parse(
+      body_of(request(remote_port, "GET", "/api/model", remote_token)));
+  assert(remote_model["ok"].as_bool(false));
+  assert(!remote_model["local_runtime"].as_bool(true));
+  assert(!remote_model["current"]["local"].as_bool(true));
+  const std::string remote_local_switch = request(
+      remote_port, "POST", "/api/model", remote_token,
+      "{\"local\":true,\"base_url\":\"http://127.0.0.1:8081/v1\","
+      "\"local_model_path\":\"/tmp/model.gguf\",\"model\":\"local\"}");
+  assert(remote_local_switch.find("409 Conflict") != std::string::npos);
+  assert(body_of(remote_local_switch).find("--local-model") != std::string::npos);
+  const std::string remote_switch = request(
+      remote_port, "POST", "/api/model", remote_token,
+      "{\"local\":false,\"base_url\":\"http://127.0.0.1:9/v1\","
+      "\"model\":\"remote-ok\"}");
+  assert(remote_switch.find("200 OK") != std::string::npos);
+  const Json remote_switched = Json::parse(body_of(remote_switch));
+  assert(remote_switched["current"]["model"].as_string() == "remote-ok");
+  assert(!remote_switched["current"]["local"].as_bool(true));
+  const std::string remote_chat = request(
+      remote_port, "POST", "/api/chat", remote_token,
+      "{\"message\":\"remote endpoint turn\"}");
+  assert(remote_chat.find("200 OK") != std::string::npos);
+  assert(Json::parse(body_of(remote_chat))["answer"].as_string() ==
+         "hello from remote-ok");
+  assert(request(remote_port, "POST", "/api/shutdown", remote_token)
+             .find("200 OK") != std::string::npos);
+#if defined(_WIN32)
+  remote_thread.join();
+#else
+  bool remote_exited = false;
+  for (int i = 0; i < 50; ++i) {
+    const pid_t result = ::waitpid(remote_child, &status, WNOHANG);
+    if (result == remote_child) {
+      remote_exited = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  assert(remote_exited);
+#endif
+  std::printf("server_test: ok (port %d, native=%d, remote=%d)\n", port,
+              native_port, remote_port);
   return 0;
 }

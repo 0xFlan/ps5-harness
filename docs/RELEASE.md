@@ -171,7 +171,7 @@ Troubleshooting:
 - Confirm the model file size is exactly 532,517,120 bytes.
 - Confirm `local_model_path` in `/data/ps5h-local.json` matches the file.
 - Keep the harness and model under `/data/homebrew`.
-- Use 3 threads and a 4096-token context on a base PS5.
+- Use 3 threads and an 8192-token context on a base PS5. The full tool schema set needs about 5.5k prompt tokens.
 - Do not run PS5LM on port 18081. It is not needed.
 
 ## Cloud model key

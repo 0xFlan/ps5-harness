@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ps5h/json.h"
+#include "ps5h/model_limits.h"
 
 namespace ps5h {
 namespace {
@@ -30,11 +31,11 @@ bool read_whole_file(const std::string& path, std::string* out,
   }
   char buffer[8192];
   std::size_t read = 0;
-  constexpr std::size_t kMaxSessionBytes = 4u * 1024u * 1024u;
+  constexpr std::size_t kMaxSessionBytes = 64u * 1024u * 1024u;
   while ((read = std::fread(buffer, 1, sizeof buffer, file)) > 0) {
     if (out->size() + read > kMaxSessionBytes) {
       std::fclose(file);
-      *error = "session exceeds 4 MiB";
+      *error = "session exceeds 64 MiB";
       return false;
     }
     out->append(buffer, read);
@@ -131,7 +132,9 @@ bool ChatSession::compact(Agent& agent, const AgentOptions& options,
   for (std::size_t i = 1; i < keep_from; ++i) {
     old.push_back(messages[i]);
   }
-  const std::string transcript = clip(old.dump(), 180000);
+  // Bound the summary input by the same model-derived budget that triggered
+  // compaction. A second fixed clip here would drop content the model can take.
+  const std::string transcript = clip(old.dump(), context_chars);
   const std::string summary =
       transcript.empty() ? std::string() : agent.summarize(transcript);
   Json compacted = Json::array();
@@ -255,10 +258,11 @@ bool ChatSession::load(const std::string& path, const std::string& default_promp
   if (loaded_cwd.size() <= 4096) cwd = loaded_cwd;
   system_prompt = root["system_prompt"].as_string(default_prompt);
   if (!root["context_chars"].is_number()) {
-    context_chars = 120000;
+    context_chars = static_cast<std::size_t>(kDefaultContextChars);
   } else {
-    const double value = root["context_chars"].as_number(120000);
-    if (std::isfinite(value) && value >= 4096 && value <= 4000000) {
+    const double value = root["context_chars"].as_number(kDefaultContextChars);
+    if (std::isfinite(value) && value >= 4096 &&
+        value <= static_cast<double>(kProtocolContextChars)) {
       context_chars = static_cast<std::size_t>(value);
     }
   }

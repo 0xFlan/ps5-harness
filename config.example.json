@@ -5,7 +5,8 @@
     "api_key_env": "PS5H_API_KEY",
     "api_key_file": "",
     "temperature": 0.2,
-    "max_tokens": 2048
+    "max_tokens": 2048,
+    "reasoning_effort": ""
   },
   "endpoints_dir": "examples/endpoints",
   "plugins_dir": "",

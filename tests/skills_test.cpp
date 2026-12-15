@@ -203,6 +203,130 @@ void test_tool() {
   assert(!refused["ok"].as_bool(true));
 }
 
+void test_save() {
+  const std::string base = make_temp_dir();
+  const std::string root = base + "/nested/skills";
+  Tool save = make_skill_save_tool(root);
+  assert(save.name == "skill_save");
+
+  Json create_args = Json::object();
+  create_args["action"] = "create";
+  create_args["name"] = "boot-notes";
+  create_args["description"] = "Steps for boot\nwith notes";
+  create_args["instructions"] = "# Boot notes\n\nCheck logs.\n";
+  Json created = save.handler(create_args);
+  assert(created["ok"].as_bool(false));
+  assert(created["action"].as_string() == "create");
+  assert(created["description"].as_string() == "Steps for boot with notes");
+  assert(created["path"].as_string().find("boot-notes") != std::string::npos);
+  assert(created["bytes"].as_number() > 0);
+  const SkillLoad loaded = load_skill(root, "boot-notes", 256 * 1024);
+  assert(loaded.ok);
+  assert(loaded.description == "Steps for boot with notes");
+  assert(loaded.instructions.find("Check logs.") != std::string::npos);
+  assert(loaded.resources.empty());
+
+  Json duplicate = save.handler(create_args);
+  assert(!duplicate["ok"].as_bool(true));
+  assert(duplicate["error"].as_string().find("already exists") !=
+         std::string::npos);
+
+  Json derive_args = Json::object();
+  derive_args["name"] = "derived-notes";
+  derive_args["instructions"] = "## First line\n\nBody.\n";
+  Json derived = save.handler(derive_args);
+  assert(derived["ok"].as_bool(false));
+  assert(derived["description"].as_string() == "First line");
+
+  Json update_args = Json::object();
+  update_args["action"] = "update";
+  update_args["name"] = "boot-notes";
+  update_args["instructions"] = "Check logs first.\n";
+  Json updated = save.handler(update_args);
+  assert(updated["ok"].as_bool(false));
+  assert(updated["action"].as_string() == "update");
+  SkillLoad improved = load_skill(root, "boot-notes", 256 * 1024);
+  assert(improved.ok);
+  assert(improved.description == "Steps for boot with notes");
+  assert(improved.instructions == "Check logs first.");
+
+  update_args["description"] = "Improved boot steps";
+  Json described = save.handler(update_args);
+  assert(described["ok"].as_bool(false));
+  improved = load_skill(root, "boot-notes", 256 * 1024);
+  assert(improved.ok);
+  assert(improved.description == "Improved boot steps");
+
+  Json builtin = create_args;
+  builtin["name"] = "astrik";
+  builtin["instructions"] = "Replace the built-in.";
+  Json reserved = save.handler(builtin);
+  assert(!reserved["ok"].as_bool(true));
+  assert(reserved["error"].as_string().find("built-in") != std::string::npos);
+
+  Json builtin_update = Json::object();
+  builtin_update["action"] = "update";
+  builtin_update["name"] = "astrik";
+  builtin_update["description"] = "Override";
+  builtin_update["instructions"] = "Replace the built-in.";
+  Json immutable = save.handler(builtin_update);
+  assert(!immutable["ok"].as_bool(true));
+  assert(immutable["error"].as_string().find("built-in") != std::string::npos);
+
+  Json missing_update = Json::object();
+  missing_update["action"] = "update";
+  missing_update["name"] = "missing-skill";
+  missing_update["description"] = "Nope";
+  missing_update["instructions"] = "Nope.";
+  Json absent = save.handler(missing_update);
+  assert(!absent["ok"].as_bool(true));
+  assert(absent["error"].as_string().find("no local skill") !=
+         std::string::npos);
+
+  Json bad_name = create_args;
+  bad_name["name"] = "../escape";
+  Json bad = save.handler(bad_name);
+  assert(!bad["ok"].as_bool(true));
+  assert(bad["error"].as_string().find("invalid skill name") !=
+         std::string::npos);
+
+  Json empty = create_args;
+  empty["name"] = "empty-skill";
+  empty["instructions"] = "  \n";
+  Json blank = save.handler(empty);
+  assert(!blank["ok"].as_bool(true));
+  assert(blank["error"].as_string().find("instructions are empty") !=
+         std::string::npos);
+
+  Json bad_action = create_args;
+  bad_action["action"] = "delete";
+  bad_action["name"] = "bad-action";
+  Json action_refused = save.handler(bad_action);
+  assert(!action_refused["ok"].as_bool(true));
+  assert(action_refused["error"].as_string().find("create or update") !=
+         std::string::npos);
+
+  Json huge = create_args;
+  huge["name"] = "huge-skill";
+  huge["instructions"] = std::string(256 * 1024, 'x');
+  Json too_big = save.handler(huge);
+  assert(!too_big["ok"].as_bool(true));
+  assert(too_big["error"].as_string().find("too large") != std::string::npos);
+
+#if !defined(_WIN32)
+  const std::string outside = base + "/outside";
+  assert(::mkdir(outside.c_str(), 0700) == 0);
+  assert(::symlink(outside.c_str(), (root + "/escape").c_str()) == 0);
+  Json escape = create_args;
+  escape["name"] = "escape";
+  escape["instructions"] = "Write outside.";
+  Json escaped = save.handler(escape);
+  assert(!escaped["ok"].as_bool(true));
+  assert(escaped["error"].as_string().find("outside") != std::string::npos);
+  assert(::access((outside + "/SKILL.md").c_str(), F_OK) != 0);
+#endif
+}
+
 void test_builtin_packs() {
   assert(find_builtin_skill("astrik") != nullptr);
   assert(find_builtin_skill("artex") != nullptr);
@@ -258,6 +382,7 @@ int main() {
   test_list_and_load();
   test_containment();
   test_tool();
+  test_save();
   test_builtin_packs();
   test_limits();
   std::printf("skills tests passed\n");

@@ -4,6 +4,7 @@
 #include "ps5h/resume.h"
 
 #include "ps5h/console_ui.h"
+#include "ps5h/model_limits.h"
 #include "ps5h/net.h"
 #include "ps5h/permissions.h"
 
@@ -31,6 +32,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <tuple>
 #include <vector>
 
 #include "ps5h/json.h"
@@ -40,8 +42,10 @@ namespace ps5h {
 namespace {
 
 constexpr std::size_t kMaxHeaderBytes = 32u * 1024u;
-constexpr std::size_t kMaxBodyBytes = 1024u * 1024u;
-constexpr std::size_t kMaxMessageChars = 32u * 1024u;
+// Transport ceiling only. It is far above any current model context, so it
+// cannot clamp a prompt; the per-turn limit below follows the transcript
+// budget instead.
+constexpr std::size_t kMaxBodyBytes = 64u * 1024u * 1024u;
 
 // OpenSSL is used only by the optional HTTPS listener. Each accepted TLS
 // connection runs in its own thread, so the active SSL object is thread-local
@@ -116,6 +120,14 @@ struct Shared {
 };
 
 void refresh_metadata(Shared* shared);
+
+// A prompt may use the transcript budget the model's own window allows. The
+// floor keeps a small configured budget from rejecting a normal message.
+std::size_t max_message_chars(const Shared& shared) {
+  const std::size_t budget =
+      shared.session != nullptr ? shared.session->context_chars : 0;
+  return std::max<std::size_t>(32u * 1024u, budget);
+}
 
 std::string lower(std::string value) {
   for (char& c : value) {
@@ -386,6 +398,10 @@ Json model_json(const ModelConfig& model) {
   out["api_key_file"] = model.api_key_file;
   out["temperature"] = model.temperature;
   out["max_tokens"] = model.max_tokens;
+  out["max_output_tokens"] = model.max_output_tokens;
+  out["context_window"] = model.context_window;
+  out["request_timeout_seconds"] = model.request_timeout_seconds;
+  out["reasoning_effort"] = model.reasoning_effort;
   // The peer name is safe to show. The peer token lives only in the agent and
   // is never part of this object.
   out["compute_peer"] = model.compute_peer;
@@ -523,6 +539,24 @@ bool read_key_file(const std::string& path, std::string* key,
   return true;
 }
 
+bool apply_bounded_int_field(const Json& input, const char* name, int minimum,
+                             int maximum, int* out, std::string* error) {
+  if (!input.contains(name)) return true;
+  if (!input[name].is_number()) {
+    *error = std::string(name) + " must be a number";
+    return false;
+  }
+  const double value = input[name].as_number();
+  if (!std::isfinite(value) || value < minimum || value > maximum ||
+      std::floor(value) != value) {
+    *error = std::string(name) + " must be an integer between " +
+             std::to_string(minimum) + " and " + std::to_string(maximum);
+    return false;
+  }
+  *out = static_cast<int>(value);
+  return true;
+}
+
 bool apply_model_fields(const Json& input, ModelConfig* model,
                         std::string* key_override, bool* key_changed,
                         std::string* error) {
@@ -631,18 +665,35 @@ bool apply_model_fields(const Json& input, ModelConfig* model,
     }
     model->temperature = value;
   }
-  if (input.contains("max_tokens")) {
-    if (!input["max_tokens"].is_number()) {
-      *error = "max_tokens must be a number";
+  // Reply budget and published model limits. Zero means unknown; the wire
+  // ceiling is the only bound. The agent applies a model's own lower cap.
+  if (!apply_bounded_int_field(input, "max_tokens", 0,
+                               kProtocolMaxOutputTokens, &model->max_tokens,
+                               error) ||
+      !apply_bounded_int_field(input, "max_output_tokens", 0,
+                               kProtocolMaxOutputTokens,
+                               &model->max_output_tokens, error) ||
+      !apply_bounded_int_field(input, "context_window", 0,
+                               kProtocolContextWindow, &model->context_window,
+                               error) ||
+      !apply_bounded_int_field(input, "request_timeout_seconds", 0,
+                               kProtocolRequestTimeoutSeconds,
+                               &model->request_timeout_seconds, error)) {
+    return false;
+  }
+  if (input.contains("reasoning_effort")) {
+    if (!input["reasoning_effort"].is_string()) {
+      *error = "reasoning_effort must be a string";
       return false;
     }
-    const double value = input["max_tokens"].as_number();
-    if (!std::isfinite(value) || value < 0.0 || value > 32768.0 ||
-        std::floor(value) != value) {
-      *error = "max_tokens must be an integer between 0 and 32768";
+    const std::string effort = input["reasoning_effort"].as_string();
+    if (!valid_reasoning_effort(effort)) {
+      *error =
+          "reasoning_effort must be none, minimal, low, medium, high, xhigh "
+          "or max";
       return false;
     }
-    model->max_tokens = static_cast<int>(value);
+    model->reasoning_effort = effort;
   }
   if (input.contains("api_key_env")) {
     if (!input["api_key_env"].is_string()) {
@@ -800,8 +851,10 @@ Json run_turn(Shared* shared, const std::string& message,
     body["error"] = text;
     return body;
   };
-  if (message.empty() || message.size() > kMaxMessageChars) {
-    return failure(400, "message must be 1..32768 bytes");
+  const std::size_t message_limit = max_message_chars(*shared);
+  if (message.empty() || message.size() > message_limit) {
+    return failure(400, "message must be 1.." + std::to_string(message_limit) +
+                            " bytes");
   }
   std::unique_lock<std::mutex> lock(shared->chat, std::try_to_lock);
   if (!lock.owns_lock()) return failure(409, "a turn is already running");
@@ -913,6 +966,11 @@ Json apply_model_request(Shared* shared, const Json& input, int* status) {
     if (!local_model_endpoint(endpoint_check + "/chat/completions", &local_reason)) {
       return refuse(400, "local model endpoint rejected: " + local_reason);
     }
+    if (!shared->options.local_runtime_ready) {
+      return refuse(409,
+                    "the on-console model is not running on this node; start "
+                    "the node with --local-model to enable it");
+    }
   } else {
     const UrlPolicy::Decision endpoint =
         shared->options.policy.check(endpoint_check + "/chat/completions");
@@ -928,6 +986,7 @@ Json apply_model_request(Shared* shared, const Json& input, int* status) {
   if (input.contains("base_url") || input.contains("model") ||
       input.contains("local")) {
     shared->agent->set_compute_token(std::string());
+    shared->agent->set_compute_routes({});
     std::lock_guard<std::mutex> lock(shared->compute_route_mutex);
     shared->compute_peer.clear();
     shared->has_pre_compute = false;
@@ -937,6 +996,16 @@ Json apply_model_request(Shared* shared, const Json& input, int* status) {
     shared->model = updated;
   }
   shared->options.model = updated.model;
+  // A model change can publish a larger context window. Follow it unless the
+  // person fixed a transcript budget on the command line.
+  if (!shared->options.context_chars_fixed && shared->session != nullptr) {
+    const std::size_t budget = effective_context_chars(
+        0, updated.context_window, updated.max_output_tokens);
+    if (budget > 0) {
+      shared->session->context_chars = budget;
+      shared->options.context_chars = budget;
+    }
+  }
   shared->log("model switch -> " + updated.model + " @ " + updated.base_url);
   Json body = Json::object();
   body["ok"] = true;
@@ -1363,6 +1432,125 @@ void handle_connection(net::Socket fd, Shared* shared) {
     return;
   }
 
+  // Runtime access switch. The desktop windows and the PS5 page change the
+  // same policy object the tools use, so the next tool call sees the new mode.
+  // The chat lock makes a mid-turn switch impossible; the model cannot widen
+  // its own reach while a turn is active.
+  if (path == "/api/access") {
+    auto refuse = [fd](int status, const std::string& message) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = message;
+      respond_json(fd, status, body);
+      net::close_socket(fd);
+    };
+    if (!shared->options.permissions) {
+      refuse(503, "permission manager unavailable");
+      return;
+    }
+    auto modes_json = [] {
+      Json modes = Json::array();
+      for (const auto& row :
+           std::vector<std::tuple<const char*, const char*, const char*>>{
+               {"read-only", "Read-only",
+                "Read the workspace. No tool may change a file."},
+               {"workspace-write", "Workspace write",
+                "Change files under the workspace only."},
+               {"full-access", "Full access",
+                "Read and change files anywhere the user can."}}) {
+        Json item = Json::object();
+        item["id"] = std::get<0>(row);
+        item["label"] = std::get<1>(row);
+        item["detail"] = std::get<2>(row);
+        modes.push_back(std::move(item));
+      }
+      return modes;
+    };
+    auto policies_json = [] {
+      Json policies = Json::array();
+      for (const auto& row :
+           std::vector<std::tuple<const char*, const char*, const char*>>{
+               {"never", "Never ask", "Run tools without an approval prompt."},
+               {"smart", "Smart", "Ask only for risky commands and changes."},
+               {"manual", "Always ask",
+                "Ask before shell commands, changes and other risky tools."}}) {
+        Json item = Json::object();
+        item["id"] = std::get<0>(row);
+        item["label"] = std::get<1>(row);
+        item["detail"] = std::get<2>(row);
+        policies.push_back(std::move(item));
+      }
+      return policies;
+    };
+    if (request.method == "GET") {
+      Json body = Json::object();
+      body["ok"] = true;
+      body["status"] = shared->options.permissions->status();
+      body["modes"] = modes_json();
+      body["approvals"] = policies_json();
+      respond_json(fd, 200, body);
+      net::close_socket(fd);
+      return;
+    }
+    if (request.method != "POST") {
+      refuse(405, "use GET or POST");
+      return;
+    }
+    Json input;
+    try {
+      input = Json::parse(request.body);
+    } catch (const JsonError& failure) {
+      refuse(400, std::string("invalid JSON: ") + failure.what());
+      return;
+    }
+    if (!input.is_object()) {
+      refuse(400, "access settings must be an object");
+      return;
+    }
+    const bool has_sandbox = input["sandbox"].is_string();
+    const bool has_approvals = input["approvals"].is_string();
+    if (!has_sandbox && !has_approvals) {
+      refuse(400, "sandbox or approvals is required");
+      return;
+    }
+    SandboxMode mode = shared->options.permissions->mode();
+    ApprovalPolicy policy = shared->options.permissions->approvals();
+    if (has_sandbox && !parse_sandbox_mode(input["sandbox"].as_string(), &mode)) {
+      refuse(400, "sandbox must be read-only, workspace-write or full-access");
+      return;
+    }
+    if (has_approvals &&
+        !parse_approval_policy(input["approvals"].as_string(), &policy)) {
+      refuse(400, "approvals must be never, smart or manual");
+      return;
+    }
+    if (has_sandbox && mode == SandboxMode::FullAccess &&
+        shared->options.permissions->mode() != SandboxMode::FullAccess &&
+        !input["confirm"].as_bool(false)) {
+      refuse(400, "full-access requires confirm=true");
+      return;
+    }
+    std::unique_lock<std::mutex> chat_lock(shared->chat, std::try_to_lock);
+    if (!chat_lock.owns_lock()) {
+      refuse(409, "a turn is running; change access when it ends");
+      return;
+    }
+    if (has_sandbox) shared->options.permissions->set_mode(mode);
+    if (has_approvals) shared->options.permissions->set_approvals(policy);
+    const Json status = shared->options.permissions->status();
+    if (shared->log) {
+      shared->log("access: sandbox=" + status["mode"].as_string() +
+                  " approvals=" + status["approval_policy"].as_string());
+    }
+    Json body = Json::object();
+    body["ok"] = true;
+    body["saved"] = true;
+    body["status"] = status;
+    respond_json(fd, 200, body);
+    net::close_socket(fd);
+    return;
+  }
+
   if (path == "/api/model") {
     if (request.method == "GET") {
       Json current;
@@ -1374,6 +1562,7 @@ void handle_connection(net::Socket fd, Shared* shared) {
       body["ok"] = true;
       body["current"] = current;
       body["presets"] = model_presets_json();
+      body["local_runtime"] = shared->options.local_runtime_ready;
       // A page loaded while a startup compute route is active still needs the
       // provider form behind it. This is the saved pre-route config, without a
       // key; the token is never in either object.
@@ -1469,28 +1658,57 @@ void handle_connection(net::Socket fd, Shared* shared) {
       return;
     }
     const std::string peer = input["peer"].as_string();
+    const bool auto_pool = peer == "auto";
     if (!valid_peer_name(peer)) {
-      refuse(400, "peer must be a configured peer name");
+      refuse(400, "peer must be a configured peer name or auto");
       net::close_socket(fd);
       return;
     }
-    const PeerLink target = shared->options.mesh->link(peer);
-    if (target.name.empty()) {
-      refuse(404, "unknown peer '" + peer + "'");
-      net::close_socket(fd);
-      return;
-    }
-    std::string probe_error;
-    const Json info = shared->options.mesh->node_info(peer, &probe_error);
-    if (!probe_error.empty()) {
-      refuse(502, "peer compute probe failed: " + probe_error);
-      net::close_socket(fd);
-      return;
-    }
-    if (!info["compute"].as_bool(false)) {
-      refuse(409, "peer does not share compute (start it with --share-compute)");
-      net::close_socket(fd);
-      return;
+    PeerLink target;
+    std::string peer_model;
+    std::vector<ComputeRoute> routes;
+    std::vector<std::string> route_names;
+    std::vector<PeerCompute> candidates;
+    if (auto_pool) {
+      candidates = shared->options.mesh->compute_candidates(shared->log);
+      if (candidates.empty()) {
+        refuse(409,
+               "no reachable peer shares compute (start it with "
+               "--share-compute and --local-model)");
+        net::close_socket(fd);
+        return;
+      }
+      for (const PeerCompute& candidate : candidates) {
+        ComputeRoute route;
+        route.peer = candidate.link.name;
+        route.origin = candidate.link.origin;
+        route.token = candidate.link.token;
+        route.model = candidate.model;
+        route_names.push_back(candidate.link.name);
+        if (peer_model.empty()) peer_model = candidate.model;
+        routes.push_back(std::move(route));
+      }
+      target = candidates.front().link;
+    } else {
+      target = shared->options.mesh->link(peer);
+      if (target.name.empty()) {
+        refuse(404, "unknown peer '" + peer + "'");
+        net::close_socket(fd);
+        return;
+      }
+      std::string probe_error;
+      const Json info = shared->options.mesh->node_info(peer, &probe_error);
+      if (!probe_error.empty()) {
+        refuse(502, "peer compute probe failed: " + probe_error);
+        net::close_socket(fd);
+        return;
+      }
+      if (!info["compute"].as_bool(false)) {
+        refuse(409, "peer does not share compute (start it with --share-compute)");
+        net::close_socket(fd);
+        return;
+      }
+      peer_model = info["compute_model"].as_string();
     }
 
     std::unique_lock<std::mutex> chat_lock(shared->chat, std::try_to_lock);
@@ -1502,11 +1720,10 @@ void handle_connection(net::Socket fd, Shared* shared) {
     const ModelConfig current = shared->agent->model_config();
     ModelConfig updated = current;
     updated.base_url = target.origin + "/api/compute/v1";
-    updated.compute_peer = peer;
+    updated.compute_peer = auto_pool ? std::string("auto") : peer;
     updated.api_key_env.clear();
     updated.api_key_file.clear();
     updated.local_model = false;
-    const std::string peer_model = info["compute_model"].as_string();
     if (!peer_model.empty()) updated.model = peer_model;
     {
       std::lock_guard<std::mutex> lock(shared->compute_route_mutex);
@@ -1514,19 +1731,35 @@ void handle_connection(net::Socket fd, Shared* shared) {
         shared->pre_compute_model = current;
         shared->has_pre_compute = true;
       }
-      shared->compute_peer = peer;
+      shared->compute_peer = updated.compute_peer;
     }
     shared->agent->set_model_config(updated);
-    shared->agent->set_compute_token(target.token);
+    if (auto_pool) {
+      shared->agent->set_compute_token(std::string());
+      shared->agent->set_compute_routes(std::move(routes));
+    } else {
+      shared->agent->set_compute_routes({});
+      shared->agent->set_compute_token(target.token);
+    }
     {
       std::lock_guard<std::mutex> lock(shared->model_mutex);
       shared->model = updated;
     }
     shared->options.model = updated.model;
-    shared->log("compute route -> " + peer + " (" + updated.model + ")");
+    if (auto_pool) {
+      shared->log("compute route -> auto (" + std::to_string(route_names.size()) +
+                  " peer(s), " + updated.model + ")");
+    } else {
+      shared->log("compute route -> " + peer + " (" + updated.model + ")");
+    }
     Json body = Json::object();
     body["ok"] = true;
     body["current"] = model_json(updated);
+    if (auto_pool) {
+      Json names = Json::array();
+      for (const std::string& name : route_names) names.push_back(name);
+      body["peers"] = names;
+    }
     respond_json(fd, 200, body);
     net::close_socket(fd);
     return;
@@ -1567,6 +1800,7 @@ void handle_connection(net::Socket fd, Shared* shared) {
     restored.compute_peer.clear();
     shared->agent->set_model_config(restored);
     shared->agent->set_compute_token(std::string());
+    shared->agent->set_compute_routes({});
     {
       std::lock_guard<std::mutex> lock(shared->model_mutex);
       shared->model = restored;
@@ -1658,7 +1892,10 @@ void handle_connection(net::Socket fd, Shared* shared) {
     upstream.headers.emplace_back("Content-Type", "application/json");
     upstream.headers.emplace_back("Accept", "application/json");
     upstream.body = request.body;
-    upstream.timeout_seconds = 300;
+    // A local model turn can run past a fixed five minutes. Follow the
+    // configured request timeout; zero keeps the stall detector only.
+    upstream.timeout_seconds =
+        effective_request_timeout_seconds(model.request_timeout_seconds, 0);
     upstream.max_body_bytes = 8u * 1024u * 1024u;
     HttpResponse response;
     try {
@@ -1689,6 +1926,72 @@ void handle_connection(net::Socket fd, Shared* shared) {
       return;
     }
     respond_json(fd, 200, reply);
+    net::close_socket(fd);
+    return;
+  }
+
+  // A local person asks a configured peer session to do one bounded task.
+  // The peer token stays in the mesh; the caller sends only the peer name and
+  // task. This is the outbound path behind the browser and desktop controls.
+  if (path == "/api/peers/ask") {
+    auto refuse = [fd](int status, const std::string& message) {
+      Json body = Json::object();
+      body["ok"] = false;
+      body["error"] = message;
+      respond_json(fd, status, body);
+      net::close_socket(fd);
+    };
+    if (request.method != "POST") {
+      respond_json(fd, 405, Json::object());
+      net::close_socket(fd);
+      return;
+    }
+    if (!shared->options.mesh) {
+      refuse(503, "LAN session mesh unavailable");
+      return;
+    }
+    Json input;
+    try {
+      input = Json::parse(request.body);
+    } catch (const JsonError& failure) {
+      refuse(400, std::string("invalid JSON: ") + failure.what());
+      return;
+    }
+    const std::string peer = input["peer"].as_string();
+    const std::string task = input["task"].as_string();
+    if (peer.empty() || peer == "auto" || !valid_peer_name(peer)) {
+      refuse(400, "peer must be a configured peer name");
+      return;
+    }
+    if (task.empty() || task.size() > PeerMesh::kMaxTaskChars) {
+      refuse(400, "task must be 1..16000 bytes");
+      return;
+    }
+    if (shared->options.mesh->link(peer).name.empty()) {
+      refuse(404, "unknown peer '" + peer + "'");
+      return;
+    }
+    int timeout = 0;
+    if (input["timeout_seconds"].is_number()) {
+      const double requested = input["timeout_seconds"].as_number();
+      if (std::isfinite(requested) && requested > 0) {
+        timeout = static_cast<int>(std::min(
+            requested, static_cast<double>(kProtocolRequestTimeoutSeconds)));
+      }
+    }
+    const PeerAsk result = shared->options.mesh->ask(peer, task, timeout);
+    Json body = Json::object();
+    body["ok"] = result.ok;
+    body["peer"] = peer;
+    body["usage"] = result.usage;
+    body["steps"] = result.steps;
+    body["elapsed_ms"] = result.elapsed_ms;
+    if (result.ok) {
+      body["answer"] = result.answer;
+    } else {
+      body["error"] = result.error;
+    }
+    respond_json(fd, result.ok ? 200 : 502, body);
     net::close_socket(fd);
     return;
   }
@@ -1918,10 +2221,12 @@ void handle_connection(net::Socket fd, Shared* shared) {
       return;
     }
     const std::string message = input["message"].as_string();
-    if (message.empty() || message.size() > kMaxMessageChars) {
+    const std::size_t message_limit = max_message_chars(*shared);
+    if (message.empty() || message.size() > message_limit) {
       Json body = Json::object();
       body["ok"] = false;
-      body["error"] = "message must be 1..32768 bytes";
+      body["error"] = "message must be 1.." + std::to_string(message_limit) +
+                      " bytes";
       respond_json(fd, 400, body);
       net::close_socket(fd);
       return;
@@ -2234,6 +2539,7 @@ void handle_connection(net::Socket fd, Shared* shared) {
             shared->options.resume_suffix, shared->options.workspace_root,
             shared->options.read_guard, &restored, &restored_cwd,
             &restore_error)) {
+      lock.unlock();
       Json body = Json::object();
       body["ok"] = false;
       body["error"] = restore_error;
@@ -2243,6 +2549,7 @@ void handle_connection(net::Socket fd, Shared* shared) {
     }
     if (!restored_cwd.empty() &&
         !shared->options.read_guard.allows(restored_cwd)) {
+      lock.unlock();
       Json body = Json::object();
       body["ok"] = false;
       body["error"] =
@@ -2266,6 +2573,10 @@ void handle_connection(net::Socket fd, Shared* shared) {
     body["id"] = shared->session->id;
     body["cwd"] = restored_cwd;
     body["messages"] = messages;
+    // Release the chat lock before the response leaves. A client that lists
+    // /api/sessions right after this reply must see the reopened row as
+    // active; with the lock still held, the list reports no active row.
+    lock.unlock();
     respond_json(fd, 200, body);
     net::close_socket(fd);
     return;

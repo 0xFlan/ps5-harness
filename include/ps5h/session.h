@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "ps5h/agent.h"
+#include "ps5h/model_limits.h"
 
 namespace ps5h {
 
@@ -27,7 +28,7 @@ struct ChatSession {
   // can choose the newest session for one project folder.
   std::string cwd;
   std::string system_prompt;
-  std::size_t context_chars = 120000;
+  std::size_t context_chars = kDefaultContextChars;
   std::size_t compactions = 0;
   AgentRunStats last_stats;
 

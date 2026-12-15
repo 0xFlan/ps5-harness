@@ -1,17 +1,21 @@
 #include "ps5h/skills.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <utility>
 
 #include "ps5h/builtin_skills.h"
 #include "ps5h/json.h"
 #include "ps5h/paths.h"
+#include "ps5h/platform.h"
 
 namespace ps5h {
 namespace {
@@ -184,6 +188,115 @@ bool parse_skill(const std::string& text, const std::string& fallback_name,
 
   *description = declared_description;
   *body = std::move(trimmed);
+  return true;
+}
+
+std::string clean_description_text(const std::string& raw) {
+  std::string out;
+  out.reserve(raw.size());
+  bool pending_space = false;
+  for (unsigned char c : raw) {
+    if (c == '\r' || c == '\n' || c == '\t') {
+      pending_space = !out.empty();
+      continue;
+    }
+    if (c < 0x20 || c == 0x7f) continue;
+    if (pending_space) {
+      if (!out.empty() && out.back() != ' ') out.push_back(' ');
+      pending_space = false;
+    }
+    out.push_back(static_cast<char>(c));
+  }
+  return trim(out);
+}
+
+std::string derived_description(const std::string& instructions) {
+  const std::size_t line_end = instructions.find('\n');
+  std::string first = trim(instructions.substr(0, line_end));
+  while (!first.empty() && first.front() == '#') {
+    first.erase(0, 1);
+    first = trim(first);
+  }
+  if (first.size() > 200) first.resize(200);
+  return first;
+}
+
+bool ensure_directory_tree(const std::string& path, std::string* error) {
+  if (path.empty()) {
+    if (error != nullptr) *error = "skills directory path is empty";
+    return false;
+  }
+  struct stat info {};
+  if (stat(path.c_str(), &info) == 0) {
+    if (S_ISDIR(info.st_mode)) return true;
+    if (error != nullptr) *error = "path is not a directory: " + path;
+    return false;
+  }
+  const std::size_t slash = path.find_last_of('/');
+  if (slash != std::string::npos && slash > 0) {
+    std::string parent = path.substr(0, slash);
+#if defined(_WIN32)
+    if (parent.size() == 2 && parent[1] == ':') parent += '/';
+#endif
+    if (!parent.empty() && parent != path &&
+        !ensure_directory_tree(parent, error)) {
+      return false;
+    }
+  }
+  if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST) {
+    if (error != nullptr) *error = "cannot create skills directory: " + path;
+    return false;
+  }
+  if (stat(path.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) {
+    if (error != nullptr) *error = "skills path is not a directory: " + path;
+    return false;
+  }
+  return true;
+}
+
+int process_pid() {
+#if defined(_WIN32)
+  return static_cast<int>(_getpid());
+#else
+  return static_cast<int>(getpid());
+#endif
+}
+
+bool write_skill_file(const std::string& skill_dir, const std::string& path,
+                      const std::string& text, std::string* error) {
+  static std::atomic<unsigned long long> sequence{0};
+  const std::string temporary =
+      skill_dir + "/.SKILL.md.tmp-" + std::to_string(process_pid()) + "-" +
+      std::to_string(sequence.fetch_add(1));
+  const int flags = O_WRONLY | O_CREAT | O_TRUNC | O_BINARY;
+  const int fd = ::open(temporary.c_str(), flags, 0600);
+  if (fd < 0) {
+    if (error != nullptr) *error = "cannot create temporary skill file";
+    return false;
+  }
+  const char* data = text.data();
+  std::size_t remaining = text.size();
+  bool wrote_all = true;
+  while (remaining > 0) {
+    const ssize_t wrote = ::write(fd, data, remaining);
+    if (wrote <= 0) {
+      wrote_all = false;
+      break;
+    }
+    data += wrote;
+    remaining -= static_cast<std::size_t>(wrote);
+  }
+  const bool closed = ::close(fd) == 0;
+  if (!wrote_all || !closed) {
+    std::remove(temporary.c_str());
+    if (error != nullptr) *error = "cannot write skill file";
+    return false;
+  }
+  if (!ps5h_replace_file(temporary.c_str(), path.c_str())) {
+    std::remove(temporary.c_str());
+    if (error != nullptr) *error = "cannot replace skill file";
+    return false;
+  }
   return true;
 }
 
@@ -395,6 +508,118 @@ bool read_skill_resource(const std::string& directory, const std::string& name,
   return true;
 }
 
+bool save_skill(const std::string& directory, const std::string& name,
+                const std::string& description, const std::string& instructions,
+                bool update, std::string* out_path, std::string* error) {
+  if (error != nullptr) error->clear();
+  if (out_path != nullptr) out_path->clear();
+  auto fail = [error](const std::string& message) {
+    if (error != nullptr) *error = message;
+    return false;
+  };
+  if (!valid_skill_name(name)) return fail("invalid skill name");
+  const std::string body = trim(instructions);
+  if (body.empty()) return fail("instructions are empty");
+  std::string clean_description = clean_description_text(description);
+  if (clean_description.size() > 500) {
+    return fail("description is too long (maximum 500 bytes)");
+  }
+
+  const std::string root = resolve_directory(directory);
+  if (root.empty()) return fail("skills directory not found: " + directory);
+  struct stat root_info {};
+  const bool root_exists =
+      stat(root.c_str(), &root_info) == 0 && S_ISDIR(root_info.st_mode);
+  if (update) {
+    if (!root_exists) return fail("no local skill named " + name);
+  } else {
+    if (stat(root.c_str(), &root_info) == 0 && !S_ISDIR(root_info.st_mode)) {
+      return fail("skills path is not a directory: " + root);
+    }
+    if (!ensure_directory_tree(root, error)) return false;
+  }
+
+  const std::string skill_dir = canonical_path(root + "/" + name);
+  if (skill_dir.empty()) return fail("cannot resolve skill directory");
+  if (!inside(root, skill_dir)) {
+    return fail("skill directory is outside the skills directory");
+  }
+  const std::string skill_file = canonical_path(skill_dir + "/SKILL.md");
+  if (skill_file.empty()) return fail("cannot resolve skill file");
+  if (!inside(skill_dir, skill_file)) {
+    return fail("skill file is outside the skill directory");
+  }
+  if (looks_secret(skill_file)) {
+    return fail("skill file is denied by the secret-path rules");
+  }
+
+  struct stat skill_info {};
+  const bool local_dir = stat(skill_dir.c_str(), &skill_info) == 0 &&
+                         S_ISDIR(skill_info.st_mode);
+  bool local_file = false;
+  if (local_dir) {
+    struct stat file_info {};
+    local_file = stat(skill_file.c_str(), &file_info) == 0 &&
+                 S_ISREG(file_info.st_mode);
+  }
+
+  if (update) {
+    if (!local_file) {
+      if (!local_dir && find_builtin_skill(name) != nullptr) {
+        return fail("built-in skill cannot be changed: " + name +
+                    "; create a local skill with another name");
+      }
+      return fail("no local skill named " + name + " to update");
+    }
+    if (clean_description.empty()) {
+      const SkillLoad existing = load_skill(root, name, kMaxSkillBytes);
+      if (!existing.ok) {
+        return fail("cannot read existing skill description: " + existing.error +
+                    "; pass description to update");
+      }
+      clean_description = existing.description;
+    }
+  } else {
+    if (find_builtin_skill(name) != nullptr) {
+      return fail("skill name is reserved by a built-in: " + name +
+                  "; choose another name");
+    }
+    struct stat existing {};
+    if (stat(skill_dir.c_str(), &existing) == 0) {
+      return fail("skill already exists: " + name +
+                  "; use action=update to change it");
+    }
+  }
+
+  if (clean_description.empty()) {
+    clean_description = derived_description(body);
+  }
+  if (clean_description.empty()) {
+    return fail("description is empty; pass a short description");
+  }
+
+  std::string text;
+  text.reserve(clean_description.size() + body.size() + 64);
+  text += "---\nname: " + name + "\ndescription: " + clean_description +
+          "\n---\n\n" + body;
+  if (text.empty() || text.back() != '\n') text.push_back('\n');
+  if (text.size() > kMaxSkillBytes) {
+    return fail("skill file is too large (maximum " +
+                std::to_string(kMaxSkillBytes) + " bytes)");
+  }
+
+  if (!update) {
+    if (!ensure_directory_tree(skill_dir, error)) return false;
+  }
+  const std::string final_file = canonical_path(skill_dir + "/SKILL.md");
+  if (final_file.empty() || !inside(skill_dir, final_file)) {
+    return fail("skill file is outside the skill directory");
+  }
+  if (!write_skill_file(skill_dir, final_file, text, error)) return false;
+  if (out_path != nullptr) *out_path = final_file;
+  return true;
+}
+
 Tool make_skill_tool(std::string directory, std::size_t max_output) {
   const std::string root = resolve_directory(directory);
   const std::string configured =
@@ -531,6 +756,80 @@ Tool make_skill_tool(std::string directory, std::size_t max_output) {
       resources.push_back(entry);
     }
     out["resources"] = std::move(resources);
+    return out;
+  };
+  return tool;
+}
+
+Tool make_skill_save_tool(std::string directory) {
+  const std::string root = resolve_directory(directory);
+  const std::string configured =
+      root.empty() ? std::move(directory) : root;
+
+  Tool tool;
+  tool.name = "skill_save";
+  tool.description =
+      "Create a new local skill with action=create, or improve an existing "
+      "local skill with action=update. Writes only SKILL.md inside the "
+      "configured skills directory. Read an existing skill with skill before "
+      "updating it. Do not store secrets. Skills are instructions only; they "
+      "cannot widen roots, URL policy, secrets or delegation limits.";
+  Json properties = Json::object();
+  properties["action"] = Json::object();
+  properties["action"]["type"] = "string";
+  properties["action"]["enum"] = Json::array();
+  properties["action"]["enum"].push_back("create");
+  properties["action"]["enum"].push_back("update");
+  properties["action"]["description"] =
+      "create a new skill or update an existing local skill (default create)";
+  properties["name"] = Json::object();
+  properties["name"]["type"] = "string";
+  properties["name"]["description"] =
+      "Skill directory name: letters, digits, '_' or '-' (maximum 64)";
+  properties["description"] = Json::object();
+  properties["description"]["type"] = "string";
+  properties["description"]["description"] =
+      "Short one-line description; optional on update (kept when omitted)";
+  properties["instructions"] = Json::object();
+  properties["instructions"]["type"] = "string";
+  properties["instructions"]["description"] =
+      "Skill body with clear step-by-step instructions";
+  tool.parameters = Json::object();
+  tool.parameters["type"] = "object";
+  tool.parameters["properties"] = properties;
+  tool.parameters["required"] = Json::array();
+  tool.parameters["required"].push_back("name");
+  tool.parameters["required"].push_back("instructions");
+
+  tool.handler = [configured](const Json& arguments) -> Json {
+    Json out = Json::object();
+    const std::string action = arguments["action"].as_string("create");
+    if (action != "create" && action != "update") {
+      out["ok"] = false;
+      out["error"] = "action must be create or update";
+      return out;
+    }
+    const std::string name = arguments["name"].as_string();
+    const std::string description = arguments["description"].as_string();
+    const std::string instructions = arguments["instructions"].as_string();
+    std::string path;
+    std::string error;
+    if (!save_skill(configured, name, description, instructions,
+                    action == "update", &path, &error)) {
+      out["ok"] = false;
+      out["error"] = error;
+      return out;
+    }
+    out["ok"] = true;
+    out["action"] = action;
+    out["name"] = name;
+    out["path"] = path;
+    const SkillLoad loaded = load_skill(configured, name, kMaxSkillBytes);
+    if (loaded.ok) out["description"] = loaded.description;
+    struct stat info {};
+    if (stat(path.c_str(), &info) == 0) {
+      out["bytes"] = static_cast<long long>(info.st_size);
+    }
     return out;
   };
   return tool;

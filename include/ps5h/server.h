@@ -9,6 +9,7 @@
 #include "ps5h/checkpoint.h"
 #include "ps5h/federation.h"
 #include "ps5h/home_tile.h"
+#include "ps5h/model_limits.h"
 #include "ps5h/session.h"
 
 namespace ps5h {
@@ -49,7 +50,10 @@ struct ServerOptions {
   // The native desktop backend exposes only the API. It does not serve the
   // console HTML or its browser assets.
   bool native_desktop = false;
-  std::size_t context_chars = 120000;
+  std::size_t context_chars = kDefaultContextChars;
+  // True when the person set the budget on the command line. A model that
+  // publishes a larger window does not override that explicit choice.
+  bool context_chars_fixed = false;
   // Shared sandbox and approval policy. The browser approval endpoint resolves
   // the same broker the agent waits on.
   std::shared_ptr<PermissionManager> permissions;
@@ -84,6 +88,10 @@ struct ServerOptions {
   // default: a provider key is never shared, and raw model compute is a
   // separate opt-in from peer turns.
   bool share_compute = false;
+  // True only when this process actually started its on-console model runtime.
+  // A remote-only node refuses a runtime switch to local with a clear error
+  // instead of accepting a loopback endpoint that has no server behind it.
+  bool local_runtime_ready = false;
   // Startup --compute-peer state. The server restores this provider when a
   // person or API call stops the route. It never contains a peer token.
   bool has_compute_fallback = false;

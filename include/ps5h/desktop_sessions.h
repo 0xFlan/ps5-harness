@@ -40,4 +40,11 @@ std::vector<DesktopMessage> desktop_session_messages(const Json& reply);
 // Request body for POST /api/sessions/open.
 Json desktop_open_session_body(const std::string& id);
 
+// Returns a copy of the launch arguments with every --workspace form removed
+// and one --workspace <path> at the end. The macOS Open Folder control uses
+// this to restart its backend on the chosen project without losing other
+// flags such as --config or --sandbox.
+std::vector<std::string> desktop_workspace_args(
+    const std::vector<std::string>& args, const std::string& workspace);
+
 }  // namespace ps5h

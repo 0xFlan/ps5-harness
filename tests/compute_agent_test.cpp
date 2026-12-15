@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "ps5h/agent.h"
 #include "ps5h/core.h"
@@ -76,6 +77,100 @@ int main() {
                 quiet, quiet, policy, SecretSet{});
   assert(!missing.run("hello", options));
   assert(calls == 1);
+
+  // An automatic compute pool tries each validated peer route in order. A busy
+  // first peer returns 409; the next peer answers. Each attempt carries only its
+  // own peer token and model, and a compute turn never asks for streaming.
+  int pool_calls = 0;
+  std::vector<std::string> pool_urls;
+  std::vector<std::string> pool_auths;
+  std::vector<std::string> pool_bodies;
+  HttpFn pool_http = [&](const HttpRequest& request) -> HttpResponse {
+    ++pool_calls;
+    pool_urls.push_back(request.url);
+    pool_bodies.push_back(request.body);
+    std::string auth;
+    for (const auto& header : request.headers) {
+      if (header.first == "Authorization") auth = header.second;
+    }
+    pool_auths.push_back(auth);
+    HttpResponse response;
+    if (request.url.find("192.168.1.5") != std::string::npos) {
+      response.status = 409;
+      response.body = "{\"ok\":false,\"error\":\"compute is busy\"}";
+      return response;
+    }
+    response.status = 200;
+    response.body =
+        "{\"model\":\"pool-b\",\"choices\":[{\"message\":{\"role\":"
+        "\"assistant\",\"content\":\"pool answer\"}}],\"usage\":{"
+        "\"prompt_tokens\":2,\"completion_tokens\":3,\"total_tokens\":5}}";
+    return response;
+  };
+  ModelConfig pool_config;
+  pool_config.base_url = "https://provider.invalid/v1";
+  pool_config.model = "configured";
+  pool_config.compute_peer = "auto";
+  Agent pooled(pool_config, pool_http, registry, [](const std::string&) { return ""; },
+               quiet, quiet, policy, SecretSet{});
+  pooled.set_compute_routes({
+      ComputeRoute{"studio", "http://192.168.1.5:8787", "pool-token-one-0123456789",
+                   "pool-a"},
+      ComputeRoute{"laptop", "https://192.168.1.6:8787", "pool-token-two-0123456789",
+                   "pool-b"},
+  });
+  Json messages = Json::array();
+  Json user = Json::object();
+  user["role"] = "user";
+  user["content"] = "hello pool";
+  messages.push_back(user);
+  AgentOptions pool_options;
+  pool_options.max_steps = 1;
+  pool_options.system_prompt = "pool test";
+  std::string streamed;
+  pool_options.on_stream = [&streamed](const std::string& delta) {
+    streamed += delta;
+  };
+  std::string pool_answer;
+  assert(pooled.run_messages(&messages, pool_options, nullptr, &pool_answer));
+  assert(pool_answer == "pool answer");
+  assert(streamed == "pool answer");
+  assert(pool_calls == 2);
+  assert(pool_urls[0] == "http://192.168.1.5:8787/api/compute/v1/chat/completions");
+  assert(pool_urls[1] == "https://192.168.1.6:8787/api/compute/v1/chat/completions");
+  assert(pool_auths[0] == "Bearer pool-token-one-0123456789");
+  assert(pool_auths[1] == "Bearer pool-token-two-0123456789");
+  assert(pool_bodies[0].find("\"model\":\"pool-a\"") != std::string::npos);
+  assert(pool_bodies[1].find("\"model\":\"pool-b\"") != std::string::npos);
+  assert(pool_bodies[0].find("\"stream\"") == std::string::npos);
+  assert(pool_bodies[1].find("\"stream\"") == std::string::npos);
+
+  // When every pooled route fails, the agent stops without falling through to
+  // the configured provider or sending the provider key anywhere.
+  int failed_calls = 0;
+  HttpFn busy_http = [&](const HttpRequest&) -> HttpResponse {
+    ++failed_calls;
+    HttpResponse response;
+    response.status = 409;
+    response.body = "{\"ok\":false,\"error\":\"compute is busy\"}";
+    return response;
+  };
+  Agent all_busy(pool_config, busy_http, registry,
+                 [](const std::string&) { return "provider-key"; }, quiet, quiet,
+                 policy, SecretSet{});
+  all_busy.set_compute_routes({
+      ComputeRoute{"studio", "http://192.168.1.5:8787", "pool-token-one-0123456789",
+                   "pool-a"},
+      ComputeRoute{"laptop", "http://192.168.1.6:8787", "pool-token-two-0123456789",
+                   "pool-b"},
+  });
+  Json failed_messages = Json::array();
+  failed_messages.push_back(user);
+  AgentOptions plain_options;
+  plain_options.max_steps = 1;
+  plain_options.system_prompt = "pool failure";
+  assert(!all_busy.run_messages(&failed_messages, plain_options));
+  assert(failed_calls == 2);
 
   std::printf("compute_agent_test: ok\n");
   return 0;

@@ -24,7 +24,7 @@ class HistoryPanel {
   HistoryPanel(const HistoryPanel&) = delete;
   HistoryPanel& operator=(const HistoryPanel&) = delete;
 
-  bool create(HWND parent, HINSTANCE instance);
+  bool create(HWND parent, HINSTANCE instance, int dpi = 96);
   HWND control() const { return control_; }
   bool valid() const { return control_ != nullptr; }
 
@@ -41,11 +41,18 @@ class HistoryPanel {
   bool draw(const DRAWITEMSTRUCT& item) const;
 
  private:
+  int scaled(int value) const;
+
   HWND parent_ = nullptr;
   HWND control_ = nullptr;
   std::vector<DesktopSessionRow> rows_;
   HBRUSH background_ = nullptr;
   HBRUSH active_ = nullptr;
+  HFONT title_font_ = nullptr;
+  HFONT id_font_ = nullptr;
+  HFONT meta_font_ = nullptr;
+  HFONT path_font_ = nullptr;
+  int dpi_ = 96;
 };
 
 }  // namespace win32

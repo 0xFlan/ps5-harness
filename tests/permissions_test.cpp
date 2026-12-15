@@ -171,12 +171,33 @@ void test_read_only_denies_mutating_tool() {
       "fs_write", Json::parse("{\"path\":\"./x\",\"content\":\"x\"}"));
   assert(!decision.allowed);
   assert(decision.reason.find("read-only") != std::string::npos);
-  for (const char* name : {"image_generate", "speech_generate",
+  assert(is_mutating_tool("skill_save"));
+  assert(is_plan_mode_denied("skill_save"));
+  for (const char* name : {"skill_save", "image_generate", "speech_generate",
                            "session_archive", "subagent_resume"}) {
     const ApprovalDecision gate = permissions.authorize_tool(name, Json::object());
     assert(!gate.allowed);
     assert(gate.reason.find("read-only") != std::string::npos);
   }
+}
+
+void test_live_mode_switch() {
+  const std::string root = temp_dir();
+  PermissionSettings settings = settings_for(root, SandboxMode::WorkspaceWrite);
+  PermissionManager permissions(settings);
+  const Json write = Json::parse("{\"path\":\"x\",\"content\":\"x\"}");
+  assert(permissions.authorize_tool("fs_write", write).allowed);
+  permissions.set_mode(SandboxMode::ReadOnly);
+  assert(permissions.mode() == SandboxMode::ReadOnly);
+  assert(!permissions.authorize_tool("fs_write", write).allowed);
+  permissions.set_approvals(ApprovalPolicy::Manual);
+  assert(permissions.approvals() == ApprovalPolicy::Manual);
+  assert(permissions.status()["mode"].as_string() == "read-only");
+  assert(permissions.status()["approval_policy"].as_string() == "manual");
+  permissions.set_approvals(ApprovalPolicy::Never);
+  permissions.set_mode(SandboxMode::FullAccess);
+  assert(permissions.authorize_tool("fs_write", write).allowed);
+  std::filesystem::remove_all(root);
 }
 
 void test_network_tools_follow_policy() {
@@ -472,6 +493,7 @@ int main() {
   test_sandbox_modes();
   test_smart_approval_classifies();
   test_read_only_denies_mutating_tool();
+  test_live_mode_switch();
   test_network_tools_follow_policy();
   test_denied_and_timed_out_approvals();
   test_agent_denies_noninteractive_tool_before_execution();

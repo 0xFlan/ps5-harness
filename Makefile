@@ -125,8 +125,32 @@ else
 DESKTOP_HISTORY_OBJ :=
 endif
 
-build/ps5h-desktop$(EXE): build/desktop_client.o build/desktop_gui.o build/desktop_sessions.o $(DESKTOP_HISTORY_OBJ) build/json.o build/net.o
+# The macOS control test is the same AppKit window compiled with the test hook.
+# It drives the real pickers and Open folder action against a live backend.
+ifeq ($(UNAME_S),Darwin)
+MACOS_CONTROL_BIN := build/ps5h-desktop-test$(EXE)
+build/desktop_gui_test.o: desktop/macos/main.mm | build
+	$(CXX) $(CXXFLAGS) $(DESKTOP_GUI_FLAGS) -DPS5H_TEST_HOOKS -c $< -o $@
+build/ps5h-desktop-test$(EXE): build/desktop_client.o build/desktop_gui_test.o build/desktop_sessions.o build/desktop_model.o build/desktop_access.o build/paths.o build/platform.o build/json.o build/net.o | build/harness$(EXE)
+	$(CXX) $(CXXFLAGS) build/desktop_client.o build/desktop_gui_test.o build/desktop_sessions.o build/desktop_model.o build/desktop_access.o build/paths.o build/platform.o build/json.o build/net.o -o $@ $(DESKTOP_GUI_LIBS) $(PLATFORM_LIBS)
+else
+MACOS_CONTROL_BIN :=
+endif
+
+build/ps5h-desktop$(EXE): build/desktop_client.o build/desktop_gui.o build/desktop_sessions.o build/desktop_model.o build/desktop_access.o $(DESKTOP_HISTORY_OBJ) build/paths.o build/platform.o build/json.o build/net.o
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(DESKTOP_GUI_LIBS) $(PLATFORM_LIBS)
+
+# Windows control test: the same Win32 window with PS5H_TEST_HOOKS, driven by
+# --controls-test through the real combobox and Open folder handlers.
+ifeq ($(WINDOWS),1)
+WIN32_CONTROLS_BIN := build/ps5h-desktop-controls$(EXE)
+build/win32_desktop_test.o: desktop/windows/main.cpp | build
+	$(CXX) $(CXXFLAGS) -DPS5H_TEST_HOOKS -c $< -o $@
+build/ps5h-desktop-controls$(EXE): build/desktop_client.o build/win32_desktop_test.o build/desktop_sessions.o build/desktop_model.o build/desktop_access.o $(DESKTOP_HISTORY_OBJ) build/json.o build/net.o build/paths.o build/platform.o | build/harness$(EXE)
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(DESKTOP_GUI_LIBS) $(PLATFORM_LIBS)
+else
+WIN32_CONTROLS_BIN :=
+endif
 
 desktop-bundle: build/harness$(EXE) build/ps5h-desktop$(EXE)
 	python3 tools/build_desktop.py
@@ -330,6 +354,14 @@ build/desktop_sessions_test.o: tests/desktop_sessions_test.cpp | build
 build/desktop_sessions_test$(EXE): $(LIB_OBJ) build/desktop_client.o build/desktop_sessions_test.o
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
 
+# Shared model/effort/reasoning picker logic, plus the same live backend calls
+# the macOS and Win32 windows make.
+build/desktop_model_test.o: tests/desktop_model_test.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/desktop_model_test$(EXE): $(LIB_OBJ) build/desktop_client.o build/desktop_model_test.o
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(PLATFORM_LIBS)
+
 # The Win32 history and reopen test creates the real owner-drawn list control
 # and sends the real selection notification. It skips on non-Windows hosts.
 build/win32_history_test.o: tests/win32_history_test.cpp | build
@@ -359,6 +391,32 @@ build/policy_surface_test$(EXE): tests/policy_surface_test.cpp src/policy.cpp sr
 build/ps5_package_test$(EXE): tests/ps5_package_test.cpp | build
 	$(CXX) $(CXXFLAGS) $< -o $@
 
+# Browser check for the PS5 controller path: a simulated DualSense changes
+# Reasoning effort and activates Apply on the real page. The test skips when
+# node or Chrome is absent.
+ifeq ($(WINDOWS),1)
+win32-controls-test: build/ps5h-desktop-controls$(EXE)
+	./build/ps5h-desktop-controls$(EXE) --controls-test
+else
+win32-controls-test:
+	@echo "win32-controls-test: SKIP (Windows only)"
+endif
+
+# Repeatable cross-host proof: compile the Win32 backend, desktop app and all
+# Windows test executables from this tree with MinGW-w64 in a fresh temporary
+# directory, then run the full Windows test set and native app test modes under
+# Wine. Set PS5H_WIN_PREFIX, WINE or WINEPREFIX when the tools are not in the
+# default locations.
+win32-wine-test:
+	python3 tools/win32_wine_test.py
+
+ps5-controls-test: build/harness_e2e$(EXE)
+	@if command -v node >/dev/null 2>&1; then \
+		node tests/ps5_controls_browser_test.mjs; \
+	else \
+		echo "ps5_controls_browser_test: SKIP (node unavailable)"; \
+	fi
+
 # Browser-engine check for the console reconnect path. Chrome is driven over
 # the DevTools protocol with no npm dependency. This target runs whenever node
 # is present; the test itself skips clearly if Chrome or openssl is absent.
@@ -383,7 +441,7 @@ local-kit:
 	$(MAKE) -C platform/ps5 package
 	python3 tools/make_release.py --model "$(LOCAL_MODEL)"
 
-test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/memory_test$(EXE) build/context_test$(EXE) build/hooks_test$(EXE) build/recall_test$(EXE) build/subagent_test$(EXE) build/acp_test$(EXE) build/permissions_test$(EXE) build/mcp_fixture$(EXE) build/mcp_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/stream_test$(EXE) build/checkpoint_test$(EXE) build/web_tools_test$(EXE) build/media_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/garlic_test$(EXE) build/compute_agent_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/desktop_sessions_test$(EXE) build/win32_history_test$(EXE) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
+test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE) build/core_test$(EXE) build/resources_test$(EXE) build/runtime_test$(EXE) build/hardening_test$(EXE) build/agents_test$(EXE) build/skills_test$(EXE) build/memory_test$(EXE) build/context_test$(EXE) build/hooks_test$(EXE) build/recall_test$(EXE) build/subagent_test$(EXE) build/acp_test$(EXE) build/permissions_test$(EXE) build/mcp_fixture$(EXE) build/mcp_test$(EXE) build/recon_test$(EXE) build/mission_test$(EXE) build/session_test$(EXE) build/power_tools_test$(EXE) build/stream_test$(EXE) build/checkpoint_test$(EXE) build/web_tools_test$(EXE) build/media_tools_test$(EXE) build/console_ui_test$(EXE) build/federation_test$(EXE) build/garlic_test$(EXE) build/compute_agent_test$(EXE) build/server_test$(EXE) build/home_tile_test$(EXE) build/desktop_sessions_test$(EXE) build/desktop_model_test$(EXE) build/win32_history_test$(EXE) $(WIN32_CONTROLS_BIN) $(MACOS_CONTROL_BIN) build/e2e_agent_test$(EXE) build/ps5_package_test$(EXE)
 	./build/policy_surface_test$(EXE)
 	./build/core_test$(EXE)
 	./build/resources_test$(EXE)
@@ -409,17 +467,23 @@ test: build/harness$(EXE) build/harness_e2e$(EXE) build/policy_surface_test$(EXE
 	./build/media_tools_test$(EXE)
 	./build/console_ui_test$(EXE)
 	./build/desktop_sessions_test$(EXE)
+	./build/desktop_model_test$(EXE)
 	./build/win32_history_test$(EXE)
+ifneq ($(MACOS_CONTROL_BIN),)
+	./build/ps5h-desktop-test$(EXE) --control-test
+endif
 	./build/federation_test$(EXE)
 	./build/garlic_test$(EXE)
 	./build/compute_agent_test$(EXE)
 	./build/server_test$(EXE)
 	./build/home_tile_test$(EXE)
 ifneq ($(WINDOWS),1)
+	@$(MAKE) ps5-controls-test
 	@$(MAKE) reconnect-test
 	@$(MAKE) -C platform/ps5 host-assets
 	./build/ps5_package_test$(EXE) $(PS5_PACKAGE) $(PS5_PACKAGE_MODE)
 else
+	./build/ps5h-desktop-controls$(EXE) --controls-test
 	@echo "reconnect-test: SKIP (no Chrome driver on the Windows runner)"
 	@echo "ps5_package_test: SKIP (PS5 assets are not built on Windows)"
 endif
@@ -527,4 +591,4 @@ endif
 clean:
 	rm -rf build examples/plugins/hello/hello.so
 
-.PHONY: all test release local-kit reconnect-test tools plugin-example fuzz fuzz-run fuzz-libfuzzer sanitize-test leaks-check clean
+.PHONY: all test release local-kit ps5-controls-test win32-controls-test win32-wine-test reconnect-test tools plugin-example fuzz fuzz-run fuzz-libfuzzer sanitize-test leaks-check clean

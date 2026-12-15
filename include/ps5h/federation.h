@@ -48,6 +48,14 @@ struct PeerStatus {
   long long checked_at = 0;
 };
 
+// A peer that currently advertises shared compute. The link carries its token
+// for the process only; API replies never serialize this struct directly.
+struct PeerCompute {
+  PeerLink link;
+  std::string model;
+  bool busy = false;
+};
+
 struct PeerAsk {
   bool ok = false;
   std::string answer;
@@ -72,7 +80,7 @@ bool valid_peer_origin(const std::string& origin, std::string* reason);
 // and from tool handlers; a probe or a turn never holds the table lock.
 class PeerMesh {
  public:
-  static constexpr std::size_t kMaxLinks = 16;
+  static constexpr std::size_t kMaxLinks = 64;
   static constexpr std::size_t kMaxTaskChars = 16000;
 
   PeerMesh(HttpFn http, std::string token, PeerNode self);
@@ -88,11 +96,14 @@ class PeerMesh {
 
   // Live calls. Both return null/empty and set `error` on failure.
   Json node_info(const std::string& name, std::string* error);
+  // Refresh the table and return reachable peers that advertise shared compute,
+  // with non-busy peers first. No JSON or log line includes the link tokens.
+  std::vector<PeerCompute> compute_candidates(LogFn log);
   PeerAsk ask(const std::string& name, const std::string& task,
               int timeout_seconds) const;
 
-  // Cached liveness. `refresh` probes every link in parallel (bounded by the
-  // link cap); `start_monitor` repeats it in the background for the UI.
+  // Cached liveness. `refresh` probes links with a small bounded worker pool so
+  // a large LAN mesh stays light; `start_monitor` repeats it for the UI.
   Json peers_json() const;
   void refresh(LogFn log);
   void start_monitor(LogFn log);

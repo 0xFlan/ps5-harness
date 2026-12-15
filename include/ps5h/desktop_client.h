@@ -41,8 +41,18 @@ class DesktopClient {
   // is saved under the same id.
   Json open_session(const std::string& id, std::string* error);
   Json peers(std::string* error);
+  // Sends one bounded task to a configured peer session through this node's
+  // mesh link. The peer token stays in the backend.
+  Json ask_peer(const std::string& peer, const std::string& task,
+                std::string* error, int timeout_seconds = 120);
   Json compute(std::string* error);
   Json model(std::string* error);
+  // Applies one model form update, for example model, base_url, max_tokens or
+  // reasoning_effort. POST /api/model is the same path the PS5 page uses.
+  Json apply_model(const Json& fields, std::string* error);
+  // Changes the live sandbox mode or approval policy. POST /api/access is the
+  // same path the PS5 page uses. A turn must be idle.
+  Json apply_access(const Json& fields, std::string* error);
   Json reset(std::string* error);
   Json chat(const std::string& message, std::string* error);
   // Streams assistant text from /api/chat/stream. The callback runs on the
@@ -67,6 +77,7 @@ class DesktopClient {
   std::string launch_error_;
 #if defined(_WIN32)
   void* process_ = nullptr;
+  void* job_ = nullptr;
 #endif
 };
 

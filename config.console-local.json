@@ -6,7 +6,7 @@
     "local_model_path": "/data/homebrew/PHAR00001/models/Qwen3.5-0.8B-Q4_K_M.gguf",
     "local_model_port": 18081,
     "local_model_threads": 3,
-    "local_model_context": 4096,
+    "local_model_context": 8192,
     "api_key_env": "",
     "api_key_file": "",
     "temperature": 0.2,

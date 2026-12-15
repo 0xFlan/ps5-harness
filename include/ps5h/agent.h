@@ -2,8 +2,10 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "ps5h/core.h"
+#include "ps5h/model_limits.h"
 #include "ps5h/policy.h"
 #include "ps5h/pool.h"
 #include "ps5h/runtime.h"
@@ -23,7 +25,9 @@ struct ModelConfig {
   std::string local_model_path;
   int local_model_port = 18081;
   int local_model_threads = 4;
-  int local_model_context = 4096;
+  // The full tool schema set is about 5.5k tokens for most local models, so a
+  // 4k window cannot start a normal turn. 8192 leaves room for a reply.
+  int local_model_context = 8192;
   std::string api_key_env = "PS5H_API_KEY";
   // Optional console-friendly fallback for a loader that cannot set env vars.
   // The key itself is never stored in the config; this is only a path.
@@ -35,6 +39,25 @@ struct ModelConfig {
   std::string compute_peer;
   double temperature = 0.2;
   int max_tokens = 0;
+  // Published model limits. Zero means unknown: the harness then leaves the
+  // provider default in place instead of inventing a smaller one. A positive
+  // value is a ceiling the model advertises, never a harness policy.
+  int max_output_tokens = 0;
+  int context_window = 0;
+  int request_timeout_seconds = 0;
+  // Optional hint for providers that expose reasoning effort. Empty leaves
+  // the provider default unchanged. Every value from none to max is accepted
+  // and forwarded unchanged; see model_limits.h.
+  std::string reasoning_effort;
+};
+
+// One peer in an automatic LAN compute pool. The token belongs to that peer
+// link and is sent only to that peer's fixed /api/compute/v1 path.
+struct ComputeRoute {
+  std::string peer;
+  std::string origin;
+  std::string token;
+  std::string model;
 };
 
 struct AgentOptions {
@@ -106,6 +129,10 @@ class Agent {
   // only when they install a validated compute route, and clear it when they
   // leave that route.
   void set_compute_token(const std::string& token);
+  // Set a pool of validated compute peers. The agent tries them in order and
+  // moves to the next when a peer is busy, unreachable or returns an error.
+  // An empty list returns to the single-route behavior.
+  void set_compute_routes(std::vector<ComputeRoute> routes);
 
  private:
   Json completion(const Json& messages, AgentRunStats* stats,
@@ -125,6 +152,7 @@ class Agent {
   PermissionManager* permissions_ = nullptr;
   std::string api_key_override_;
   std::string compute_token_;
+  std::vector<ComputeRoute> compute_routes_;
 };
 
 }  // namespace ps5h

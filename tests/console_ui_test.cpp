@@ -162,6 +162,11 @@ void test_model_apply_reaches_the_host() {
   ui->type_text("https://api.example.com/v1", true);
   ui->focus_element("model:key-env");
   ui->type_text("PS5H_TEST_KEY", true);
+  // Reasoning is a button on this surface: each Cross cycles the value.
+  ui->focus_element("model:reasoning");
+  assert(ui->press("cross")["ok"].as_bool(false));
+  assert(ui->press("cross")["ok"].as_bool(false));
+  assert(ui->press("cross")["ok"].as_bool(false));
   ui->focus_element("model:apply");
   const Json result = ui->press("cross");
 
@@ -174,6 +179,7 @@ void test_model_apply_reaches_the_host() {
   assert(calls.back().value["local"].as_bool(true) == false);
   assert(calls.back().value["temperature"].as_number() > 0.19);
   assert(calls.back().value["temperature"].as_number() < 0.21);
+  assert(calls.back().value["reasoning_effort"].as_string() == "high");
   assert(ui->status().find("model applied") != std::string::npos);
 
   // A rejected apply surfaces the host's reason instead of claiming success.

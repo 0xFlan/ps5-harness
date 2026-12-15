@@ -87,4 +87,22 @@ Json desktop_open_session_body(const std::string& id) {
   return body;
 }
 
+std::vector<std::string> desktop_workspace_args(
+    const std::vector<std::string>& args, const std::string& workspace) {
+  std::vector<std::string> out;
+  out.reserve(args.size() + 2);
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    const std::string& arg = args[i];
+    if (arg == "--workspace") {
+      if (i + 1 < args.size()) ++i;
+      continue;
+    }
+    if (arg.rfind("--workspace=", 0) == 0) continue;
+    out.push_back(arg);
+  }
+  out.push_back("--workspace");
+  out.push_back(workspace);
+  return out;
+}
+
 }  // namespace ps5h

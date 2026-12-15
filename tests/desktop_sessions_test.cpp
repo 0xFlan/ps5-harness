@@ -90,6 +90,22 @@ int main() {
   assert(desktop_session_meta(rows[1]).find("1 turn ·") != std::string::npos);
   assert(desktop_open_session_body("sess-a")["id"].as_string() == "sess-a");
 
+  // The macOS Open Folder control restarts the backend with one workspace and
+  // must keep the other launch flags and replace both --workspace spellings.
+  const std::vector<std::string> switched = desktop_workspace_args(
+      {"--config", "app.json", "--workspace", "/old", "--sandbox",
+       "full-access"},
+      "/new project");
+  assert(switched.size() == 6);
+  assert(switched[0] == "--config" && switched[1] == "app.json");
+  assert(switched[2] == "--sandbox" && switched[3] == "full-access");
+  assert(switched[4] == "--workspace" && switched[5] == "/new project");
+  const std::vector<std::string> switched_inline = desktop_workspace_args(
+      {"--workspace=/old", "--smoke"}, "/new");
+  assert(switched_inline.size() == 3);
+  assert(switched_inline[0] == "--smoke");
+  assert(switched_inline[1] == "--workspace" && switched_inline[2] == "/new");
+
   const Json history = Json::parse(R"({"ok":true,"messages":[
     {"role":"system","content":"prompt"},
     {"role":"user","content":"hello"},
@@ -170,6 +186,54 @@ int main() {
   client.open_session("sess-not-there", &error);
   assert(!error.empty());
   assert(error.find("no saved session") != std::string::npos);
+
+  // The macOS model and effort pickers use this same form update.
+  Json change = Json::object();
+  change["model"] = "desktop-switch";
+  change["max_tokens"] = 2048;
+  change["reasoning_effort"] = "medium";
+  const Json applied = client.apply_model(change, &error);
+  assert(error.empty());
+  assert(applied["ok"].as_bool(false));
+  assert(applied["current"]["model"].as_string() == "desktop-switch");
+  assert(applied["current"]["max_tokens"].as_number() == 2048);
+  assert(applied["current"]["reasoning_effort"].as_string() == "medium");
+  const Json state = client.state(&error);
+  assert(error.empty());
+  assert(state["provider"]["reasoning_effort"].as_string() == "medium");
+
+  Json bad = Json::object();
+  bad["reasoning_effort"] = "maximum";
+  client.apply_model(bad, &error);
+  assert(!error.empty());
+  assert(error.find("none, minimal, low") != std::string::npos);
+
+  // The macOS Open Folder control stops the old backend and launches a new
+  // one with the rewritten arguments. The same client must then list the new
+  // workspace's archive, not the old one.
+  const std::filesystem::path workspace2 = root / "ws2";
+  const std::filesystem::path archive2 =
+      workspace2 / ".ps5h" / "sessions";
+  std::filesystem::create_directories(archive2, ignored);
+  assert(!ignored);
+  write_text(archive2 / "sess-second.json",
+             record_with("sess-second", workspace2, "second workspace")
+                 .dump());
+  client.shutdown();
+  const std::vector<std::string> second_args = desktop_workspace_args(
+      {"--sandbox", "workspace-write"}, workspace2.string());
+  std::string relaunch_error;
+  if (!client.launch(second_args, &relaunch_error)) {
+    std::fprintf(stderr, "desktop sessions: relaunch failed: %s\n",
+                 relaunch_error.c_str());
+    return 1;
+  }
+  const std::vector<DesktopSessionRow> second_rows =
+      desktop_session_rows(client.sessions(&error));
+  assert(error.empty());
+  assert(second_rows.size() == 1);
+  assert(second_rows[0].id == "sess-second");
+  assert(second_rows[0].cwd == canonical_text(workspace2));
 
   client.shutdown();
   std::filesystem::remove_all(root, ignored);

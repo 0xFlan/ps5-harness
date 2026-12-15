@@ -477,13 +477,13 @@ body:not(.desktop) .tabs button{padding:7px 7px;font-size:10.5px;letter-spacing:
   backdrop-filter:blur(24px);
 }
 .quick-menu.hidden{display:none}
-#effort-menu{width:262px}
+#effort-menu,#reasoning-menu{width:262px}
 .quick-menu-head{
   display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;
   padding:8px 12px 10px;border-bottom:1px solid var(--ps-hair);
   color:var(--ps-ink-4);font-size:10px;letter-spacing:.13em;text-transform:uppercase;
 }
-#model-menu-list,#effort-menu-list{min-height:0;overflow:auto;overscroll-behavior:contain}
+#model-menu-list,#effort-menu-list,#reasoning-menu-list{min-height:0;overflow:auto;overscroll-behavior:contain}
 .quick-menu-head span:last-child{color:var(--ps-ink-4);letter-spacing:.02em;text-transform:none;font-size:10.5px}
 .quick-item{
   display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:9px 12px;
@@ -556,6 +556,14 @@ body:not(.desktop) .tabs button{padding:7px 7px;font-size:10.5px;letter-spacing:
 .peer-meta{font-size:11px;color:var(--ps-ink-3);margin-top:2px;overflow-wrap:anywhere}
 .peer-state{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--ps-ink-4);flex:none}
 .peer-note{font-size:11px;color:var(--ps-ink-3);line-height:1.5;margin-top:10px}
+.peer-ask{display:grid;gap:6px;margin-top:10px}
+.peer-ask-row{display:flex;gap:6px}
+.peer-ask select,.peer-ask input{min-width:0;flex:1;background:transparent;border:1px solid var(--ps-hair);border-radius:8px;padding:7px 8px;color:var(--ps-ink);font:300 12px/1.4 var(--ps-font);outline:0}
+.peer-ask select{flex:0 0 112px}
+.peer-ask select:focus,.peer-ask input:focus{border-color:var(--ps-focus-line)}
+.peer-ask select:disabled,.peer-ask input:disabled,.peer-ask button:disabled{opacity:.45;cursor:default}
+.peer-reply{font-size:12px;line-height:1.5;color:var(--ps-ink-2);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}
+.peer-reply:empty{display:none}
 
 /* ---- Model and provider: PS5 setting rows, not a second theme ---------- */
 .model-pill{max-width:300px}
@@ -596,9 +604,18 @@ body:not(.desktop) .tabs button{padding:7px 7px;font-size:10.5px;letter-spacing:
 .stats{border-color:var(--ps-hair);padding:18px 24px 20px;background:transparent}
 .stats-label{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--ps-ink-4);margin:0 0 6px;font-weight:300}
 .compute-card{border:0;border-bottom:1px solid var(--ps-hair);border-radius:0;padding:14px 0;margin-bottom:0;background:transparent}
+/* At console width the field and the three pickers share one line. Below
+   1500px the pickers move under a full-width field, so a desktop browser does
+   not squeeze the message field to a few characters. */
+@media (max-width:1500px){
+  .composer{flex-wrap:wrap}
+  .composer textarea{flex:1 1 100%}
+  .composer-row{flex:1 1 100%;justify-content:flex-end}
+}
 @media (max-width:900px){
   #model-menu{left:0;right:auto;width:min(320px,calc(100vw - 32px))}
   #effort-menu{right:0;left:auto;width:min(262px,calc(100vw - 32px))}
+  #reasoning-menu{left:0;right:auto;width:min(262px,calc(100vw - 32px))}
 }
 @media (max-width:540px){
   .quick-btn{max-width:124px;padding:0 10px}
@@ -704,6 +721,23 @@ body:not(.desktop) .tabs button{padding:7px 7px;font-size:10.5px;letter-spacing:
 .approval-card code,.approval-card pre{display:block;max-height:190px;overflow:auto;margin:0 0 18px;padding:13px 15px;border:1px solid var(--ps-hair);border-radius:12px;background:rgba(0,0,0,.4);color:#eef3fa;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .approval-actions{display:flex;gap:11px;justify-content:flex-end;flex-wrap:wrap}
 .approval-actions button{min-height:46px;border-radius:999px;padding:11px 18px;font-size:13px;font-weight:500}
+#access{position:fixed;inset:0;z-index:61;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.62);backdrop-filter:blur(14px)}
+#access.hidden{display:none}
+.access-card{width:min(640px,100%);max-height:92vh;overflow:auto;border:1px solid var(--ps-hair);border-radius:22px;background:rgba(13,15,19,.98);box-shadow:0 30px 100px rgba(0,0,0,.7);padding:28px;color:var(--ps-ink)}
+.access-card h2{font-size:27px;font-weight:300;margin:0 0 10px;color:#f4f6f9}
+.access-card>p{margin:0 0 16px;color:var(--ps-ink-3);font-size:13px;line-height:1.55;font-weight:300}
+.access-label{margin:14px 0 6px;color:var(--ps-ink-4);font-size:10px;letter-spacing:.13em;text-transform:uppercase}
+.access-list{display:flex;flex-direction:column;gap:2px}
+.access-card .quick-item{min-height:52px}
+.access-actions{display:flex;gap:11px;justify-content:flex-end;flex-wrap:wrap;margin-top:16px}
+.access-actions button{min-height:46px;border-radius:999px;padding:11px 18px;font-size:13px;font-weight:500}
+.access-actions .danger{border-color:#7a2b2b;background:rgba(120,32,32,.28);color:#ffd7d7}
+.access-warn{margin-top:16px;padding:14px;border:1px solid #7a2b2b;border-radius:14px;background:rgba(90,22,22,.24)}
+.access-warn.hidden{display:none}
+.access-warn b{display:block;margin-bottom:4px;color:#ffd7d7;font-size:13px}
+.access-warn p{margin:0;color:var(--ps-ink-3);font-size:12px;line-height:1.5}
+.access-note{margin:12px 0 0!important;color:var(--ps-ink-4)!important;font-size:11px!important}
+#mode{cursor:pointer}
 .approval-deny{border:1px solid rgba(255,154,168,.45);background:transparent;color:#ffd7dc}
 .approval-deny:hover{border-color:#ff9aa8}
 .approval-approve{border:0;background:linear-gradient(180deg,#f4f5f7,#d4d7dd);color:#16181d}
@@ -857,7 +891,7 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
         <div><div class="crumb" id="crumb">PLAYSTATION 5 / SYSTEM</div><h1 id="workspace-title">Console workspace</h1></div>
       </div>
       <div class="status">
-        <span class="pill full" id="mode">Full access</span>
+        <button class="pill full" id="mode" type="button" aria-haspopup="dialog" title="Sandbox and approvals">Full access</button>
         <button class="pill input-pill" id="input-pill" type="button" title="Keyboard, controller and voice input help">Keyboard + mouse</button>
         <button class="pill model-pill" id="model" type="button" title="Choose model and provider">model</button>
         <span class="ctx"><i id="ctxbar"></i></span>
@@ -914,6 +948,16 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
                 <div id="effort-menu-list"></div>
               </div>
             </div>
+            <div class="menu-wrap">
+              <button class="quick-btn" id="reasoning-menu-button" type="button" aria-haspopup="menu" aria-expanded="false" title="Choose reasoning effort">
+                <span class="quick-label">Reasoning</span><span class="quick-value" id="reasoning-menu-value">Default</span>
+                <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
+              </button>
+              <div class="quick-menu hidden" id="reasoning-menu" role="menu" aria-label="Reasoning effort">
+                <div class="quick-menu-head"><span>Reasoning</span><span>Effort</span></div>
+                <div id="reasoning-menu-list"></div>
+              </div>
+            </div>
             <button class="icon-btn" id="osk-button" type="button" title="Open the on-screen keyboard" aria-label="Open the on-screen keyboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M9 10h6M8 14h8"/></svg></button>
             <button class="icon-btn" id="mic-button" type="button" title="Dictate with the browser microphone" aria-label="Dictate with the browser microphone" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><path d="M12 18v3"/><path d="M8.5 21h7"/></svg></button>
             <button class="stop hidden" id="stop" type="button" aria-label="Stop the running turn">Stop</button>
@@ -941,6 +985,14 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
       <div class="peers" id="peers">
         <div class="peer-top"><span class="peer-title">Peer sessions</span><button class="peer-check" id="peer-check" type="button">Check now</button></div>
         <div id="peer-list"><div class="event">Loading…</div></div>
+        <form class="peer-ask" id="peer-ask-form">
+          <div class="peer-ask-row">
+            <select id="peer-ask-target" aria-label="Peer session"></select>
+            <button class="peer-check" id="peer-ask-send" type="submit">Ask</button>
+          </div>
+          <input id="peer-ask-task" type="text" autocomplete="off" placeholder="Task for this peer session">
+        </form>
+        <div class="peer-reply" id="peer-ask-reply" role="status"></div>
         <p class="peer-note" id="peer-note">Other harness sessions on this LAN. Add them in the config file; their tokens stay on this machine.</p>
       </div>
       <div id="tools"><div class="event">Loading…</div></div>
@@ -951,7 +1003,7 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
       <div class="compute-section-head"><span class="peer-title">Peer compute</span><button class="compute-refresh" id="compute-refresh" type="button">Refresh</button></div>
       <div id="compute-peers"><div class="event">Checking peers…</div></div>
       <div class="compute-active" id="compute-active">This session uses its configured model.</div>
-      <p class="compute-note">A peer shares only the model on the serving machine. Your files, tools and session stay on this machine. The serving node must be started with --share-compute; peer tokens never reach this page.</p>
+      <p class="compute-note">A peer shares only the model on the serving machine. Your files, tools and session stay on this machine. The serving node must be started with --share-compute; peer tokens never reach this page. Auto uses any reachable shared peer and retries another if one is busy or offline.</p>
     </div>
     <div class="panel" id="panel-model">
       <h3>Model &amp; provider</h3>
@@ -983,14 +1035,26 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
             <input id="model-temperature" type="number" min="0" max="2" step="0.1" inputmode="decimal">
           </label>
           <label class="model-field">Max tokens
-            <input id="model-max-tokens" type="number" min="0" max="32768" step="1" inputmode="numeric">
+            <input id="model-max-tokens" type="number" min="0" max="2147483647" step="1" inputmode="numeric">
           </label>
         </div>
+        <label class="model-field">Reasoning effort
+          <select id="model-reasoning" aria-label="Reasoning effort">
+            <option value="">Provider default</option>
+            <option value="none">None</option>
+            <option value="minimal">Minimal</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="xhigh">Extra high</option>
+            <option value="max">Max</option>
+          </select>
+        </label>
         <div class="model-actions">
           <button class="model-apply" id="model-apply" type="submit">Apply to next turn</button>
         </div>
         <div class="model-error" id="model-error" aria-live="polite"></div>
-        <p class="model-note">Choose a preset or enter any OpenAI-compatible endpoint. The key is read from the named environment variable or console key file; its contents are never returned to this page. The on-console option loads a GGUF inside PS Harness on loopback and needs no key or second app. Changes apply immediately to the next turn.</p>
+        <p class="model-note">Choose a preset or enter any OpenAI-compatible endpoint. The key is read from the named environment variable or console key file; its contents are never returned to this page. The node can use a remote endpoint with no local model. The on-console option loads a GGUF inside PS Harness on loopback and needs no key or second app; start the node with --local-model to enable it. Changes apply immediately to the next turn.</p>
       </form>
     </div>
     <div class="panel home-panel" id="panel-home">
@@ -1074,13 +1138,36 @@ body.desktop #show-home,body.desktop .tabs button[data-tab="home"],body.desktop 
     <p class="approval-note" id="approval-note">If this page cannot answer in time, the action is denied.</p>
   </div>
 </div>
+<div id="access" class="hidden" role="dialog" aria-modal="true" aria-labelledby="access-title">
+  <div class="access-card">
+    <div class="approval-kicker">ACCESS</div>
+    <h2 id="access-title">Sandbox and approvals</h2>
+    <p>Changes apply to the next tool call. A running turn keeps the access it started with.</p>
+    <div class="access-label">Sandbox</div>
+    <div class="access-list" id="access-modes"></div>
+    <div class="access-label">Approvals</div>
+    <div class="access-list" id="access-approvals"></div>
+    <div class="access-warn hidden" id="access-warn">
+      <b>Full access has no file boundary.</b>
+      <p>The agent can read and change any file your user can. Continue?</p>
+      <div class="access-actions">
+        <button id="access-cancel-full" type="button">No</button>
+        <button class="danger" id="access-confirm-full" type="button">Allow full access</button>
+      </div>
+    </div>
+    <div class="access-actions" id="access-actions">
+      <button id="access-close" type="button">Close</button>
+    </div>
+    <p class="access-note" id="access-note"></p>
+  </div>
+</div>
 <div id="input-help" class="input-help hidden" role="dialog" aria-modal="true" aria-labelledby="input-help-title">
   <div class="help-card">
     <div class="help-head"><h2 id="input-help-title">Keyboard, controller and voice</h2><button id="help-close" type="button">Close</button></div>
     <p>Use whichever input is in front of you. The composer stays a normal text field.</p>
     <dl>
       <dt>Keyboard + mouse</dt><dd>Type in the composer. Enter sends, Shift+Enter adds a line, Ctrl/⌘K returns to the composer. Every button, panel and tool chip is clickable.</dd>
-      <dt class="pad-only">Controller buttons</dt><dd class="pad-only">D-pad or left stick moves focus; ✕ activates; ○ goes back; □ opens the keyboard; △ focuses the composer; Options toggles the keyboard; Create opens this help; L1/R1 switch Activity and Tools.</dd>
+      <dt class="pad-only">Controller buttons</dt><dd class="pad-only">D-pad or left stick moves focus; ✕ activates; ○ goes back; □ opens the keyboard; △ focuses the composer; Options toggles the keyboard; Create opens this help; L1/R1 move between panels; the Model, Effort and Reasoning buttons above the composer open their lists; the access pill at the top right opens sandbox and approval choices.</dd>
       <dt class="pad-only">Touchpad + pointer</dt><dd class="pad-only">Touch moves the pointer when the browser exposes gamepad touch surfaces; touchpad click, R3 or the touchpad button clicks. If coordinates are not exposed, use the right stick as a pointer and L3 to show it.</dd>
       <dt>Dictation</dt><dd>The mic button uses browser speech recognition and inserts final phrases at the cursor. The device running this page must expose the microphone.</dd>
     </dl>
@@ -1403,6 +1490,7 @@ function renderState(data) {
 }
 let modelBusy = false;
 function modelSource(current) {
+  if (current.compute_peer === 'auto') return 'LAN compute pool · automatic · token held by this process';
   if (current.compute_peer) return 'peer compute · ' + current.compute_peer + ' · token held by this process';
   if (current.local) return 'on-console · no API key';
   if (current.api_key_file) return 'key file ' + current.api_key_file;
@@ -1422,7 +1510,10 @@ function renderModelRoute(current) {
   const el = $('model-route');
   if (!el) return;
   if (current && current.compute_peer) {
-    el.innerHTML = 'Peer compute route active: <b>' + esc(current.compute_peer) +
+    const route = current.compute_peer === 'auto'
+      ? 'LAN compute pool (automatic)'
+      : 'Peer compute route: ' + current.compute_peer;
+    el.innerHTML = 'Active: <b>' + esc(route) +
       '</b>. Applying this form returns to the configured provider.' +
       '<br><button class="model-route-stop" id="model-route-stop" type="button">Return to configured provider</button>';
     const stop = $('model-route-stop');
@@ -1433,20 +1524,56 @@ function renderModelRoute(current) {
 }
 // The two composer pickers are small PS5 settings menus. Effort maps to the
 // reply token budget because the provider request has no reasoning-effort field.
-const EFFORTS = [
+const EFFORT_BASE = [
   { id: 'auto', label: 'Auto', tokens: 0, note: 'Provider default' },
   { id: 'light', label: 'Light', tokens: 1024, note: '1,024 tokens · short replies' },
   { id: 'standard', label: 'Standard', tokens: 4096, note: '4,096 tokens · balanced' },
   { id: 'deep', label: 'Deep', tokens: 8192, note: '8,192 tokens · long replies' },
   { id: 'max', label: 'Max', tokens: 16384, note: '16,384 tokens · longest' }
 ];
+function fmtCount(value) {
+  return Number(value).toLocaleString('en-US');
+}
+// The reply-budget rows follow the selected model. A model that advertises a
+// larger output ceiling gets a row that reaches it; a stored value between rows
+// keeps its own row so the picker never downgrades it.
+function effortRows() {
+  const rows = EFFORT_BASE.slice();
+  const info = currentModelInfo();
+  const ceiling = Number(info.max_output_tokens || 0);
+  if (ceiling > rows[rows.length - 1].tokens) {
+    rows.push({ id: 'model-max', label: 'Model max', tokens: ceiling,
+      note: fmtCount(ceiling) + ' tokens · model ceiling' });
+  }
+  const tokens = Number(info.max_tokens || 0);
+  if (tokens > 0 && !rows.some((row) => row.tokens === tokens)) {
+    rows.push({ id: 'current', label: 'Current', tokens,
+      note: fmtCount(tokens) + ' tokens · selected' });
+  }
+  return rows;
+}
 function effortForTokens(value) {
   const tokens = Number(value || 0);
-  if (!tokens) return EFFORTS[0];
-  if (tokens <= 1536) return EFFORTS[1];
-  if (tokens <= 6144) return EFFORTS[2];
-  if (tokens <= 12288) return EFFORTS[3];
-  return EFFORTS[4];
+  const rows = effortRows();
+  return rows.find((row) => row.tokens === tokens) || rows[0];
+}
+// Reasoning is a provider request field, separate from the reply budget. It is
+// in the composer too, so a controller reaches it without the full form.
+const REASONINGS = [
+  { value: '', label: 'Default', note: 'Provider default' },
+  { value: 'none', label: 'None', note: 'No extra reasoning' },
+  { value: 'minimal', label: 'Minimal', note: 'Least reasoning' },
+  { value: 'low', label: 'Low', note: 'Short reasoning · fast' },
+  { value: 'medium', label: 'Medium', note: 'Balanced reasoning' },
+  { value: 'high', label: 'High', note: 'Deep reasoning · hard tasks' },
+  { value: 'xhigh', label: 'Extra high', note: 'More reasoning · hardest tasks' },
+  { value: 'max', label: 'Max', note: 'Model maximum effort' }
+];
+function reasoningForValue(value) {
+  const text = String(value || '');
+  const match = REASONINGS.find((item) => item.value === text);
+  if (match) return match;
+  return text ? { value: text, label: text, note: 'Selected effort' } : REASONINGS[0];
 }
 function currentModelInfo() {
   if (state.modelData && state.modelData.current) return state.modelData.current;
@@ -1460,6 +1587,9 @@ function renderQuickButtons() {
   const effort = effortForTokens(info.max_tokens);
   if ($('effort-menu-value')) $('effort-menu-value').textContent = effort.label;
   if ($('effort-menu-button')) $('effort-menu-button').title = 'Effort: ' + effort.label + ' · ' + effort.note;
+  const reasoning = reasoningForValue(info.reasoning_effort);
+  if ($('reasoning-menu-value')) $('reasoning-menu-value').textContent = reasoning.label;
+  if ($('reasoning-menu-button')) $('reasoning-menu-button').title = 'Reasoning: ' + reasoning.label + ' · ' + reasoning.note;
 }
 async function ensureModelData() {
   if (state.modelData && state.modelData.current) return state.modelData;
@@ -1472,7 +1602,12 @@ function closeQuickMenus(restoreFocus) {
   document.querySelectorAll('.quick-menu').forEach((menu) => menu.classList.add('hidden'));
   document.querySelectorAll('.quick-btn').forEach((button) => button.setAttribute('aria-expanded', 'false'));
   if (restoreFocus && focusedMenu) {
-    const trigger = focusedMenu.id === 'model-menu' ? $('model-menu-button') : $('effort-menu-button');
+    const triggers = {
+      'model-menu': 'model-menu-button',
+      'effort-menu': 'effort-menu-button',
+      'reasoning-menu': 'reasoning-menu-button'
+    };
+    const trigger = $(triggers[focusedMenu.id] || '');
     if (trigger) trigger.focus({ preventScroll: true });
   }
 }
@@ -1481,6 +1616,119 @@ function focusQuickMenu(menu) {
   const target = menu.querySelector('.quick-item.active') || menu.querySelector('.quick-item');
   if (target) target.focus({ preventScroll: true });
 }
+// The mode pill opens the live access switch. A change goes through
+// /api/access and the server refuses it while a turn is running.
+let accessData = null;
+let accessBusy = false;
+function accessStatus() {
+  return (accessData && accessData.status) || (state.snapshot && state.snapshot.sandbox) || {};
+}
+function policyLabel(policy) {
+  const value = String(policy || 'never');
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+async function openAccess() {
+  closeQuickMenus();
+  $('access').classList.remove('hidden');
+  $('access-warn').classList.add('hidden');
+  $('access-note').textContent = 'Loading…';
+  $('access-modes').innerHTML = '';
+  $('access-approvals').innerHTML = '';
+  try {
+    accessData = await api('/api/access', { timeoutMs: 10000 });
+    renderAccess();
+    const active = document.querySelector('#access-modes .quick-item.active') ||
+      document.querySelector('#access-modes .quick-item') || $('access-close');
+    active.focus({ preventScroll: true });
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    $('access-note').textContent = String(error.message || error);
+    $('access-close').focus({ preventScroll: true });
+  }
+}
+function closeAccess(restoreFocus) {
+  $('access').classList.add('hidden');
+  $('access-warn').classList.add('hidden');
+  if (restoreFocus) $('mode').focus({ preventScroll: true });
+}
+function renderAccess() {
+  const status = accessStatus();
+  const mode = status.mode || 'workspace-write';
+  const policy = status.approval_policy || 'never';
+  const modes = (accessData && accessData.modes) || [];
+  const policies = (accessData && accessData.approvals) || [];
+  $('access-modes').innerHTML = modes.map((item) =>
+    '<button class="quick-item' + (item.id === mode ? ' active' : '') + '" type="button" role="menuitemradio" aria-checked="' +
+    (item.id === mode) + '" data-sandbox="' + esc(item.id) + '">' +
+    '<span><span class="quick-name">' + esc(item.label) + '</span><small>' + esc(item.detail) + '</small></span>' +
+    '<span class="quick-check" aria-hidden="true">✓</span></button>').join('');
+  $('access-approvals').innerHTML = policies.map((item) =>
+    '<button class="quick-item' + (item.id === policy ? ' active' : '') + '" type="button" role="menuitemradio" aria-checked="' +
+    (item.id === policy) + '" data-approvals="' + esc(item.id) + '">' +
+    '<span><span class="quick-name">' + esc(item.label) + '</span><small>' + esc(item.detail) + '</small></span>' +
+    '<span class="quick-check" aria-hidden="true">✓</span></button>').join('');
+  $('access-note').textContent = modes.length
+    ? 'Backend: ' + String(status.backend || 'unknown') +
+      (status.unsandboxed ? ' · OS path confinement is not active' : '') +
+      ' · network ' + (status.network ? 'on' : 'off')
+    : 'Could not load access settings.';
+}
+async function applyAccess(fields) {
+  if (accessBusy) return;
+  accessBusy = true;
+  $('access-note').textContent = 'Applying…';
+  try {
+    const data = await api('/api/access', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(fields), timeoutMs: 20000
+    });
+    if (accessData) accessData.status = data.status;
+    $('access-warn').classList.add('hidden');
+    renderAccess();
+    toast('Access: ' + (data.status.label || data.status.mode) + ' · ' +
+      policyLabel(data.status.approval_policy));
+    await refreshState();
+    const active = document.querySelector('#access-modes .quick-item.active');
+    if (active) active.focus({ preventScroll: true });
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else toast(String(error.message || error));
+    $('access-note').textContent = String(error.message || error);
+  } finally { accessBusy = false; }
+}
+function chooseAccessSandbox(button) {
+  const id = button.dataset.sandbox || '';
+  if (!id || id === accessStatus().mode) return;
+  if (id === 'full-access' && accessStatus().mode !== 'full-access') {
+    $('access-warn').classList.remove('hidden');
+    $('access-confirm-full').focus({ preventScroll: true });
+    return;
+  }
+  applyAccess({ sandbox: id });
+}
+function chooseAccessApproval(button) {
+  const id = button.dataset.approvals || '';
+  if (!id || id === accessStatus().approval_policy) return;
+  applyAccess({ approvals: id });
+}
+$('mode').addEventListener('click', openAccess);
+$('access-close').addEventListener('click', () => closeAccess(true));
+$('access-modes').addEventListener('click', (event) => {
+  const item = event.target.closest('[data-sandbox]');
+  if (item) chooseAccessSandbox(item);
+});
+$('access-approvals').addEventListener('click', (event) => {
+  const item = event.target.closest('[data-approvals]');
+  if (item) chooseAccessApproval(item);
+});
+$('access-cancel-full').addEventListener('click', () => {
+  $('access-warn').classList.add('hidden');
+  const active = document.querySelector('#access-modes .quick-item.active');
+  if (active) active.focus({ preventScroll: true });
+});
+$('access-confirm-full').addEventListener('click', () => {
+  applyAccess({ sandbox: 'full-access', confirm: true });
+});
 function renderModelMenu(data) {
   const current = data.current || {};
   $('model-menu-provider').textContent = current.local ? 'On console' : (current.base_url || '');
@@ -1515,10 +1763,23 @@ function renderModelMenu(data) {
 function renderEffortMenu() {
   const current = currentModelInfo();
   const active = effortForTokens(current.max_tokens).id;
-  $('effort-menu-list').innerHTML = EFFORTS.map((effort) =>
+  $('effort-menu-list').innerHTML = effortRows().map((effort) =>
     '<button class="quick-item' + (effort.id === active ? ' active' : '') + '" type="button" role="menuitemradio" aria-checked="' +
     (effort.id === active) + '" data-tokens="' + effort.tokens + '">' +
     '<span><span class="quick-name">' + effort.label + '</span><small>' + effort.note + '</small></span>' +
+    '<span class="quick-check" aria-hidden="true">✓</span></button>').join('');
+}
+function renderReasoningMenu() {
+  const currentReasoning = reasoningForValue(currentModelInfo().reasoning_effort);
+  const reasoningRows = REASONINGS.slice();
+  if (!reasoningRows.some((item) => item.value === currentReasoning.value)) {
+    reasoningRows.push(currentReasoning);
+  }
+  const active = currentReasoning.value;
+  $('reasoning-menu-list').innerHTML = reasoningRows.map((reasoning) =>
+    '<button class="quick-item' + (reasoning.value === active ? ' active' : '') + '" type="button" role="menuitemradio" aria-checked="' +
+    (reasoning.value === active) + '" data-reasoning="' + reasoning.value + '">' +
+    '<span><span class="quick-name">' + reasoning.label + '</span><small>' + reasoning.note + '</small></span>' +
     '<span class="quick-check" aria-hidden="true">✓</span></button>').join('');
 }
 async function toggleModelMenu(event) {
@@ -1542,6 +1803,17 @@ function toggleEffortMenu(event) {
   $('effort-menu-button').setAttribute('aria-expanded', 'true');
   menu.classList.remove('hidden');
   renderEffortMenu();
+  focusQuickMenu(menu);
+}
+function toggleReasoningMenu(event) {
+  if (event) event.stopPropagation();
+  const menu = $('reasoning-menu');
+  const opening = menu.classList.contains('hidden');
+  closeQuickMenus();
+  if (!opening) return;
+  $('reasoning-menu-button').setAttribute('aria-expanded', 'true');
+  menu.classList.remove('hidden');
+  renderReasoningMenu();
   focusQuickMenu(menu);
 }
 async function chooseModel(button) {
@@ -1582,12 +1854,33 @@ async function chooseEffort(button) {
   const effort = effortForTokens(tokens);
   try {
     const data = await api('/api/model', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ max_tokens: tokens }), timeoutMs: 20000
     });
     state.modelData = data;
     renderQuickButtons();
     toast('Effort: ' + effort.label + (tokens ? ' · ' + tokens.toLocaleString() + ' tokens' : ' · provider default'));
+    await refreshState();
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else toast(String(error.message || error));
+  }
+}
+async function chooseReasoning(button) {
+  const value = button.dataset.reasoning || '';
+  closeQuickMenus();
+  $('reasoning-menu-button').focus({ preventScroll: true });
+  const reasoning = reasoningForValue(value);
+  try {
+    const data = await api('/api/model', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reasoning_effort: value }), timeoutMs: 20000
+    });
+    state.modelData = data;
+    renderQuickButtons();
+    toast('Reasoning: ' + reasoning.label + (value ? '' : ' · provider default'));
     await refreshState();
   } catch (error) {
     if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
@@ -1622,6 +1915,7 @@ function fillModelForm(current, presets) {
   $('model-key-file').value = current.api_key_file || '';
   $('model-temperature').value = current.temperature == null ? '' : current.temperature;
   $('model-max-tokens').value = current.max_tokens == null ? '' : current.max_tokens;
+  $('model-reasoning').value = current.reasoning_effort || '';
   fillModelSuggestions(presets, current);
   renderModelCurrent(current);
   $('model-error').textContent = '';
@@ -1636,6 +1930,10 @@ async function loadModelSettings() {
     const formSource = current.compute_peer
       ? (state.configuredProvider || data.previous || {})
       : current;
+    $('model-local').disabled = !data.local_runtime;
+    $('model-local').title = data.local_runtime
+      ? 'Run the GGUF inside this harness process'
+      : 'Start this node with --local-model to enable the on-console model';
     fillModelForm(formSource, data.presets);
     renderModelCurrent(current);
     renderQuickButtons();
@@ -1690,11 +1988,12 @@ async function applyModelSettings(event) {
         local_model_path: local ? $('model-local-path').value.trim() : '',
         local_model_port: (state.modelData && state.modelData.current && state.modelData.current.local_model_port) || 18081,
         local_model_threads: (state.modelData && state.modelData.current && state.modelData.current.local_model_threads) || 4,
-        local_model_context: (state.modelData && state.modelData.current && state.modelData.current.local_model_context) || 4096,
+        local_model_context: (state.modelData && state.modelData.current && state.modelData.current.local_model_context) || 8192,
         api_key_env: local ? '' : $('model-key-env').value.trim(),
         api_key_file: local ? '' : $('model-key-file').value.trim(),
         temperature,
-        max_tokens: maxTokens
+        max_tokens: maxTokens,
+        reasoning_effort: $('model-reasoning').value
       }),
       timeoutMs: 20000
     });
@@ -1896,9 +2195,53 @@ function renderPeers(data) {
         '<span class="peer-state">' + state + '</span></div>';
     }).join('');
   }
+  const target = $('peer-ask-target');
+  const send = $('peer-ask-send');
+  if (target) {
+    const current = target.value;
+    target.innerHTML = peers.map((peer) => {
+      const label = peer.name + (peer.reachable ? '' : ' (offline)');
+      return '<option value="' + esc(peer.name) + '">' + esc(label) + '</option>';
+    }).join('');
+    if (peers.some((peer) => peer.name === current)) target.value = current;
+    target.disabled = !peers.length;
+  }
+  if (send) send.disabled = !peers.length;
+  if (!peers.length) $('peer-ask-reply').textContent = '';
   const note = $('peer-note');
   if (note) note.textContent = 'This session is ' + (self.name || 'harness') +
     ' (' + (self.platform || 'unknown') + '). Add peers in the config file; their tokens stay on this machine.';
+}
+let peerAskBusy = false;
+async function askPeer(event) {
+  if (event) event.preventDefault();
+  if (peerAskBusy || !state.token) return;
+  const target = $('peer-ask-target');
+  const taskInput = $('peer-ask-task');
+  const send = $('peer-ask-send');
+  const reply = $('peer-ask-reply');
+  const peer = target ? target.value : '';
+  const task = taskInput ? taskInput.value.trim() : '';
+  if (!peer || !task) { toast('Choose a peer and enter a task'); return; }
+  peerAskBusy = true;
+  if (send) { send.disabled = true; send.textContent = 'Asking…'; }
+  if (reply) reply.textContent = 'Waiting for ' + peer + '…';
+  try {
+    const data = await api('/api/peers/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ peer, task }),
+      timeoutMs: 130000
+    });
+    if (reply) reply.innerHTML = '<b>' + esc(data.peer || peer) + '</b>: ' + esc(data.answer || '(empty answer)');
+    if (taskInput) taskInput.value = '';
+  } catch (error) {
+    if (error instanceof AuthError) showTokenRejected('Token rejected. Enter the current token.');
+    else if (reply) reply.textContent = String(error.message || error);
+  } finally {
+    peerAskBusy = false;
+    if (send) { send.disabled = (target ? target.disabled : true); send.textContent = 'Ask'; }
+  }
 }
 async function loadPeers() {
   if (!state.token || peersBusy) return;
@@ -1931,7 +2274,8 @@ function renderComputeActive(provider) {
     el.innerHTML = 'This session uses its configured model. Files and tools stay on this machine.';
     return;
   }
-  el.innerHTML = 'Using model compute from <b>' + esc(peer) + '</b>. This machine still runs the files, tools and session.' +
+  const label = peer === 'auto' ? 'the automatic LAN compute pool (any reachable shared peer)' : 'peer ' + peer;
+  el.innerHTML = 'Using model compute from <b>' + esc(label) + '</b>. This machine still runs the files, tools and session.' +
     '<br><button class="compute-stop" id="compute-stop" type="button">Stop peer compute</button>';
   const stop = $('compute-stop');
   if (stop) stop.onclick = stopCompute;
@@ -1951,12 +2295,20 @@ function renderCompute(local, peers) {
   }
   const list = $('compute-peers');
   if (!list) return;
-  const rows = ((peers && peers.peers) || []).filter((peer) => peer.compute);
-  if (!rows.length) {
-    list.innerHTML = '<div class="event">No peer advertises shared compute yet. Start the other node with --share-compute and check its link.</div>';
+  const allPeers = (peers && Array.isArray(peers.peers)) ? peers.peers : [];
+  if (!allPeers.length) {
+    list.innerHTML = '<div class="event">No peer sessions are configured. Add them in the config file.</div>';
     return;
   }
-  list.innerHTML = rows.map((peer) => {
+  const rows = allPeers.filter((peer) => peer.compute);
+  const anyReady = rows.some((peer) => peer.reachable && peer.compute);
+  const autoRow = '<div class="peer-row"><span class="peer-dot' + (anyReady ? ' on' : ' off') + '"></span>' +
+    '<div class="peer-body"><div class="peer-name">Auto (LAN pool)</div>' +
+    '<div class="peer-meta">Use any reachable shared peer; retry another when busy or offline</div></div>' +
+    '<button class="peer-use" type="button" data-compute-peer="auto"' +
+    (anyReady ? '' : ' disabled') + '>Use auto</button></div>';
+  const empty = rows.length ? '' : '<div class="event">No peer advertises shared compute yet. Start the other node with --share-compute and --local-model, then refresh.</div>';
+  list.innerHTML = autoRow + empty + rows.map((peer) => {
     const bits = [];
     if (peer.platform) bits.push(peer.platform);
     if (peer.compute_model) bits.push(peer.compute_model);
@@ -2001,7 +2353,7 @@ async function useCompute(peer) {
     state.provider = data.current || {};
     renderComputeActive(state.provider);
     renderModelRoute(state.provider);
-    toast('Using compute from ' + peer);
+    toast(peer === 'auto' ? 'Using the automatic LAN compute pool' : 'Using compute from ' + peer);
     computeBusy = false;
     await refreshState();
     await loadCompute();
@@ -2029,6 +2381,7 @@ async function stopCompute() {
   } finally { computeBusy = false; }
 }
 $('peer-check').addEventListener('click', checkPeers);
+$('peer-ask-form').addEventListener('submit', askPeer);
 $('compute-refresh').addEventListener('click', loadCompute);
 $('show-peers').addEventListener('click', () => {
   selectTab('tools');
@@ -2043,6 +2396,15 @@ $('show-home').addEventListener('click', () => selectTab('home'));
 $('model').addEventListener('click', () => selectTab('model'));
 $('model-preset').addEventListener('change', applyModelPreset);
 $('model-form').addEventListener('submit', applyModelSettings);
+const TAB_ORDER = ['activity', 'tools', 'compute', 'model', 'home'];
+// L1/R1 move through every inspector panel, so the full Model form is two
+// button presses away and works without a pointer.
+function cycleTab(delta) {
+  const active = document.querySelector('.tabs button.active');
+  const current = active ? TAB_ORDER.indexOf(active.dataset.tab) : -1;
+  const base = current < 0 ? 0 : current;
+  selectTab(TAB_ORDER[(base + delta + TAB_ORDER.length) % TAB_ORDER.length]);
+}
 function selectTab(name) {
   closeQuickMenus();
   document.body.classList.toggle('home-tab', name === 'home');
@@ -2314,7 +2676,11 @@ const OSK_ROWS = [
   ['@','#','$','%','&','*','(',')','+','=']
 ];
 function isEditable(el) {
-  return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable);
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+  if (el.tagName !== 'INPUT') return false;
+  const type = String(el.type || 'text').toLowerCase();
+  return ['text','search','url','tel','email','password','number','date','time'].indexOf(type) >= 0;
 }
 function isVisible(el) {
   if (!el || el.closest('.hidden')) return false;
@@ -2322,7 +2688,14 @@ function isVisible(el) {
   return css.display !== 'none' && css.visibility !== 'hidden' && el.getClientRects().length > 0;
 }
 function visibleFocusables() {
-  return Array.from(document.querySelectorAll(
+  // A dialog owns focus while it is open. D-pad cannot wander to the page
+  // behind the access sheet, an approval or the on-screen keyboard.
+  const modal = !$('access').classList.contains('hidden') ? $('access')
+    : (! $('approval').classList.contains('hidden') ? $('approval')
+    : (! $('input-help').classList.contains('hidden') ? $('input-help')
+    : (inputState.osk ? $('osk') : null)));
+  const root = modal || document;
+  return Array.from(root.querySelectorAll(
     'button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])'
   )).filter(isVisible);
 }
@@ -2331,6 +2704,17 @@ function saveCaret(target) {
   const start = Number.isInteger(target.selectionStart) ? target.selectionStart : target.value.length;
   const end = Number.isInteger(target.selectionEnd) ? target.selectionEnd : start;
   inputState.caret = { start: start, end: end };
+}
+// A native select opens a browser-owned menu on click, and a controller cannot
+// move through that menu. Left/right and Cross change the option in place.
+function nudgeSelect(select, delta) {
+  if (!select || select.tagName !== 'SELECT' || !select.options.length) return false;
+  const current = select.selectedIndex < 0 ? 0 : select.selectedIndex;
+  const next = Math.max(0, Math.min(select.options.length - 1, current + delta));
+  if (next === select.selectedIndex) return false;
+  select.selectedIndex = next;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
 }
 function focusMove(direction) {
   const items = visibleFocusables();
@@ -2366,6 +2750,7 @@ function focusMove(direction) {
 function activateFocused() {
   const active = document.activeElement;
   if (!active || active === document.body) { $('prompt').focus(); return; }
+  if (active.tagName === 'SELECT') { nudgeSelect(active, 1); return; }
   if (isEditable(active)) {
     active.focus();
     openOSK(true, active);
@@ -2374,6 +2759,7 @@ function activateFocused() {
   if (typeof active.click === 'function') active.click();
 }
 function controllerBack() {
+  if (!$('access').classList.contains('hidden')) { closeAccess(true); return; }
   if (document.querySelector('.quick-menu:not(.hidden)')) { closeQuickMenus(true); return; }
   if (inputState.osk) { closeOSK(); return; }
   if (!$('input-help').classList.contains('hidden')) { toggleHelp(false); return; }
@@ -2486,7 +2872,13 @@ function handlePad(pad, now) {
   if (direction) {
     const previous = inputState.lastDir;
     if (direction !== previous || now >= inputState.nextMove) {
-      focusMove(direction);
+      const active = document.activeElement;
+      const onSelect = active && active.tagName === 'SELECT' && isVisible(active);
+      if (onSelect && (direction === 'left' || direction === 'right')) {
+        nudgeSelect(active, direction === 'right' ? 1 : -1);
+      } else {
+        focusMove(direction);
+      }
       inputState.lastDir = direction;
       inputState.nextMove = now + (previous === direction ? 160 : 300);
     }
@@ -2498,8 +2890,8 @@ function handlePad(pad, now) {
     else openOSK(true, isEditable(document.activeElement) ? document.activeElement : $('prompt'));
   }
   if (edge(pad, 3)) { $('prompt').focus(); toast('Composer focused'); }
-  if (edge(pad, 4)) selectTab('activity');
-  if (edge(pad, 5)) selectTab('tools');
+  if (edge(pad, 4)) cycleTab(-1);
+  if (edge(pad, 5)) cycleTab(1);
   if (edge(pad, 6)) scrollMessages(-Math.round(window.innerHeight * 0.7));
   if (edge(pad, 7)) scrollMessages(Math.round(window.innerHeight * 0.7));
   if (edge(pad, 8)) toggleHelp();
@@ -2749,6 +3141,7 @@ $('mic-button').addEventListener('click', startDictation);
 $('input-pill').addEventListener('click', () => toggleHelp());
 $('model-menu-button').addEventListener('click', toggleModelMenu);
 $('effort-menu-button').addEventListener('click', toggleEffortMenu);
+$('reasoning-menu-button').addEventListener('click', toggleReasoningMenu);
 $('model-menu-more').addEventListener('click', (event) => {
   event.stopPropagation();
   closeQuickMenus();
@@ -2761,6 +3154,10 @@ $('model-menu-list').addEventListener('click', (event) => {
 $('effort-menu-list').addEventListener('click', (event) => {
   const item = event.target.closest('[data-tokens]');
   if (item) chooseEffort(item);
+});
+$('reasoning-menu-list').addEventListener('click', (event) => {
+  const item = event.target.closest('[data-reasoning]');
+  if (item) chooseReasoning(item);
 });
 document.addEventListener('click', (event) => {
   if (!event.target.closest('.menu-wrap')) closeQuickMenus();
@@ -2775,10 +3172,11 @@ $('prompt').addEventListener('input', () => saveCaret($('prompt')));
 document.addEventListener('keydown', (event) => {
   const active = document.activeElement;
   if (desktopMode && (event.ctrlKey || event.metaKey) && !event.altKey && !isEditable(active)) {
-    const panel = ({ '1': 'activity', '2': 'tools', '3': 'compute', '4': 'model' })[event.key];
+    const panel = ({ '1': 'activity', '2': 'tools', '3': 'compute', '4': 'model', '5': 'home' })[event.key];
     if (panel) { event.preventDefault(); selectTab(panel); return; }
   }
   if (event.key === 'Escape') {
+    if (!$('access').classList.contains('hidden')) { closeAccess(true); event.preventDefault(); return; }
     if (document.querySelector('.quick-menu:not(.hidden)')) { closeQuickMenus(true); event.preventDefault(); return; }
     if (inputState.osk) { closeOSK(); event.preventDefault(); return; }
     if (!$('input-help').classList.contains('hidden')) { toggleHelp(false); event.preventDefault(); return; }

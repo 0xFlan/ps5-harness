@@ -69,7 +69,7 @@ bool is_mutating_tool(const std::string& name) {
          name == "http_get" ||
          name == "download" || name == "screen_press" ||
          name == "screen_type" || name == "screen_flow" ||
-         name == "peer_ask" || name == "memory" ||
+         name == "peer_ask" || name == "memory" || name == "skill_save" ||
          name == "save_mount" || name == "save_patch" ||
          name == "save_unmount" || name == "checkpoint_create" ||
          name == "checkpoint_rewind" || name == "session_archive" ||

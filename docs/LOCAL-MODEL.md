@@ -64,7 +64,7 @@ query and fragment forms.
     "local_model_path": "/data/homebrew/PHAR00001/models/Qwen3.5-0.8B-Q4_K_M.gguf",
     "local_model_port": 18081,
     "local_model_threads": 3,
-    "local_model_context": 4096,
+    "local_model_context": 8192,
     "api_key_env": "",
     "api_key_file": "",
     "temperature": 0.2,
@@ -79,18 +79,23 @@ read-only `sce_sys` folder.
 
 `local_model_threads` is capped at 8 by the runtime. Three threads is the tested
 value on a base PS5. More threads compete with the system and do not necessarily
-make a small model faster. `local_model_context` is 4096 tokens; a larger
-context uses more KV-cache memory.
+make a small model faster. `local_model_context` defaults to 8192 tokens. The
+full tool schema set is about 5.5k tokens, so 4096 is too small for a normal
+turn. A larger context uses more KV-cache memory.
 
 CLI equivalents:
 
 ```bash
 ./build/harness --local-model /path/to/model.gguf
-./build/harness --local-model-path /path/to/model.gguf --local-threads 3 --local-context 4096
+./build/harness --local-model-path /path/to/model.gguf --local-threads 3 --local-context 8192
 ```
 
 The browser's Model panel also has an **On-console (built-in)** preset. It does
-not ask for a key.
+not ask for a key. The local model is optional: a node started with a normal
+config such as `config.console.json` uses its HTTPS endpoint directly, needs no
+GGUF, and reports `local_runtime:false` from `/api/model`. The Model panel
+disables the on-console checkbox and `POST /api/model` refuses a switch to local
+with a `--local-model` instruction unless the runtime was started at launch.
 
 ## Build the runtime
 

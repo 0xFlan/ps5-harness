@@ -4,6 +4,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <mutex>
 #include <string>
 
 #include "ps5h/federation.h"
@@ -14,6 +15,7 @@ using namespace ps5h;
 namespace {
 
 struct Stub {
+  std::mutex mutex;
   std::string url;
   std::string method;
   std::string auth;
@@ -25,6 +27,7 @@ struct Stub {
 
   HttpFn fn() {
     return [this](const HttpRequest& request) -> HttpResponse {
+      std::lock_guard<std::mutex> lock(mutex);
       ++calls;
       url = request.url;
       method = request.method;
@@ -221,6 +224,45 @@ int main() {
   assert(mesh->link_count() == 1);
   assert(mesh->remove_link("trailing"));
   assert(mesh->link_count() == 0);
+
+  // A 20+ machine mixed LAN needs more than a handful of peer entries. The mesh
+  // holds 64 links, refuses the 65th by name, and probes them with a bounded
+  // worker pool rather than one thread per link.
+  for (int index = 0; index < static_cast<int>(PeerMesh::kMaxLinks); ++index) {
+    std::string name = "peer-" + std::to_string(index);
+    PeerLink many = link();
+    many.name = name;
+    std::string many_error;
+    if (!mesh->add_link(many, &many_error)) {
+      std::printf("link %d failed: %s\n", index, many_error.c_str());
+      assert(false);
+    }
+  }
+  assert(mesh->link_count() == PeerMesh::kMaxLinks);
+  PeerLink extra = link();
+  extra.name = "peer-over-limit";
+  assert(!mesh->add_link(extra, &error));
+  assert(error.find("64") != std::string::npos);
+  Json many_json = mesh->peers_json();
+  assert(many_json["count"].as_number() == 64);
+  assert(many_json["limit"].as_number() == 64);
+  assert(many_json["peers"].size() == 64);
+
+  stub.reply =
+      "{\"ok\":true,\"service\":\"ps5-harness\",\"protocol\":2,"
+      "\"node\":\"mac\",\"platform\":\"macos\",\"build\":\"build-2\","
+      "\"model\":\"gpt-4o-mini\",\"busy\":false,"
+      "\"compute\":true,\"compute_model\":\"qwen3.5-0.8b\"}";
+  const std::vector<PeerCompute> pool = mesh->compute_candidates(nullptr);
+  assert(pool.size() == 64);
+  assert(pool[0].model == "qwen3.5-0.8b");
+  assert(!pool[0].link.token.empty());
+  stub.reply =
+      "{\"ok\":true,\"service\":\"ps5-harness\",\"protocol\":2,"
+      "\"node\":\"mac\",\"platform\":\"macos\",\"build\":\"build-2\","
+      "\"model\":\"gpt-4o-mini\",\"busy\":false,"
+      "\"compute\":false,\"compute_model\":\"\"}";
+  assert(mesh->compute_candidates(nullptr).empty());
 
   std::printf("federation_test: ok\n");
   return 0;

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ps5h/json.h"
+#include "ps5h/model_limits.h"
 
 namespace ps5h {
 namespace {
@@ -54,8 +55,10 @@ bool read_budget(const Json& item, int* max_steps, long long* max_tokens,
     // JSON numbers are doubles. Check finiteness and range before converting:
     // static_cast<int>(inf) or a huge finite double is undefined behaviour.
     const double steps = item["max_steps"].as_number(0);
-    if (!std::isfinite(steps) || steps < 0.0 || steps > 64.0) {
-      *error = "max_steps must be between 0 and 64";
+    if (!std::isfinite(steps) || steps < 0.0 ||
+        steps > ps5h::kProtocolMaxSteps) {
+      *error = "max_steps must be between 0 and " +
+               std::to_string(ps5h::kProtocolMaxSteps);
       return false;
     }
     *max_steps = static_cast<int>(steps);
@@ -66,8 +69,10 @@ bool read_budget(const Json& item, int* max_steps, long long* max_tokens,
       return false;
     }
     const double tokens = item["max_tokens"].as_number(0);
-    if (!std::isfinite(tokens) || tokens < 0.0 || tokens > 32768.0) {
-      *error = "max_tokens must be between 0 and 32768";
+    if (!std::isfinite(tokens) || tokens < 0.0 ||
+        tokens > ps5h::kProtocolMaxOutputTokens) {
+      *error = "max_tokens must be between 0 and " +
+               std::to_string(ps5h::kProtocolMaxOutputTokens);
       return false;
     }
     *max_tokens = static_cast<long long>(tokens);

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ps5h/agents.h"
+#include "ps5h/model_limits.h"
 #include "ps5h/session.h"
 
 namespace ps5h {
@@ -131,7 +132,7 @@ Json Delegator::run(const std::string& profile_name, const std::string& task,
   if (limits.max_steps > 0) {
     requested_steps = limits.max_steps;
   }
-  requested_steps = std::min(requested_steps, 64);
+  requested_steps = effective_max_steps(requested_steps, 0);
   long long requested_tokens =
       profile.has_max_tokens && profile.max_tokens > 0
           ? profile.max_tokens
@@ -140,7 +141,8 @@ Json Delegator::run(const std::string& profile_name, const std::string& task,
     requested_tokens = limits.max_tokens;
   }
   requested_tokens = std::max<long long>(1, requested_tokens);
-  requested_tokens = std::min<long long>(requested_tokens, 32768);
+  requested_tokens =
+      std::min<long long>(requested_tokens, kProtocolMaxOutputTokens);
   if (requested_steps < 1) {
     return fail("delegation step reservation is zero");
   }
@@ -518,14 +520,16 @@ Tool make_swarm_tool(std::shared_ptr<Delegator> delegator, int depth,
       const double requested_steps = item["max_steps"].as_number(0);
       int steps = 0;
       if (std::isfinite(requested_steps) && requested_steps > 0.0) {
-        steps = requested_steps > 64.0 ? 64 : static_cast<int>(requested_steps);
+        steps = requested_steps > kProtocolMaxSteps
+                    ? kProtocolMaxSteps
+                    : static_cast<int>(requested_steps);
       }
       task.max_steps = steps;
       const double requested_tokens = item["max_tokens"].as_number(0);
       long long tokens = 0;
       if (std::isfinite(requested_tokens) && requested_tokens > 0.0) {
-        tokens = requested_tokens > 32768.0
-                     ? 32768
+        tokens = requested_tokens > kProtocolMaxOutputTokens
+                     ? kProtocolMaxOutputTokens
                      : static_cast<long long>(requested_tokens);
       }
       task.max_tokens = tokens;

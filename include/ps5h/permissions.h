@@ -104,6 +104,11 @@ class PermissionManager {
   void set_prompt(PromptFn prompt);
   void set_terminal_prompt();  // POSIX TTY only; no-op on Windows
 
+  // Change the mode or approval policy while no turn is running. The server
+  // holds its chat lock during the call, so no tool reads the old value.
+  void set_mode(SandboxMode mode);
+  void set_approvals(ApprovalPolicy policy);
+
   // Mode, policy, network and backend fields for /api/state and the screen.
   Json status() const;
 
@@ -118,6 +123,7 @@ class PermissionManager {
 
   PermissionSettings settings_;
   LogFn log_;
+  mutable std::mutex settings_mutex_;  // guards status() against a live change
   mutable std::mutex mutex_;
   std::condition_variable changed_;
   Json pending_;

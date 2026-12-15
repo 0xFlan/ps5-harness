@@ -57,6 +57,7 @@ struct ConsoleUiState {
   std::string key_file;
   std::string temperature = "0.2";
   std::string max_tokens = "0";
+  std::string reasoning;
   bool local_model = false;
   bool driving = false;
   // First tool shown in the tools panel. Up/down and screen_focus move it so
